@@ -1744,7 +1744,11 @@ where
                 div()
                     .h_full()
                     .justify_center()
-                    .bg(cx.theme().table_row_border)
+                    // Without header borders the divider rests invisible and
+                    // shows only while its handle is hovered.
+                    .when(self.options.header_border, |this| {
+                        this.bg(cx.theme().table_row_border)
+                    })
                     .group_hover(&group_id, |this| this.bg(cx.theme().border).h_full())
                     .w(px(1.)),
             )
@@ -1927,6 +1931,7 @@ where
             ColumnSort::Descending => (IconName::SortDescending, true),
             ColumnSort::Default => (IconName::ChevronsUpDown, false),
         };
+        let quiet = self.options.quiet_sort && !is_on;
 
         Some(
             div()
@@ -1938,6 +1943,9 @@ where
                 .rounded(cx.theme().radius / 2.)
                 .map(|this| match is_on {
                     true => this,
+                    false if quiet => this
+                        .opacity(0.)
+                        .group_hover(col_header_group(col_ix), |this| this.opacity(0.5)),
                     false => this.opacity(0.5),
                 })
                 .hover(|this| this.bg(cx.theme().tokens.secondary).opacity(7.))
@@ -1979,6 +1987,7 @@ where
                         |this| this.py_0(),
                     )
                     .id(("col-header", col_ix))
+                    .group(col_header_group(col_ix))
                     .role(gpui::Role::ColumnHeader)
                     .aria_label(name.clone())
                     .aria_column_index(col_ix)
@@ -2137,6 +2146,7 @@ where
 
         let layout_len = self.header_layout.len();
         let header_row_height = self.header_row_height();
+        let header_border = self.options.header_border;
 
         // Reset fixed head columns bounds, if no fixed columns are present
         if left_columns_count == 0 {
@@ -2216,8 +2226,9 @@ where
                             h_flex()
                                 .min_w_full()
                                 .h(header_row_height)
-                                .border_b_1()
-                                .border_color(cx.theme().border)
+                                .when(header_border, |this| {
+                                    this.border_b_1().border_color(cx.theme().border)
+                                })
                                 .map(|this| {
                                     if is_leaf_row {
                                         // Leaf row: apply the spacer virtualization pattern.
@@ -2305,6 +2316,7 @@ where
     ) -> impl IntoElement {
         let view = cx.entity().clone();
         let header_row_height = self.header_row_height();
+        let header_border = self.options.header_border;
         let layout = self.header_layout.clone();
 
         h_flex()
@@ -2319,8 +2331,9 @@ where
                         h_flex()
                             .min_w_full()
                             .h(header_row_height)
-                            .border_b_1()
-                            .border_color(cx.theme().border)
+                            .when(header_border, |this| {
+                                this.border_b_1().border_color(cx.theme().border)
+                            })
                             .children(row_cells.iter().filter_map(|cell| {
                                 if !cols.contains(&cell.start_leaf_col_ix) {
                                     return None;
@@ -2375,7 +2388,8 @@ where
 
         if row_ix < rows_count {
             let is_last_row = row_ix + 1 == rows_count;
-            let need_render_border = is_selected || !is_last_row || !is_filled;
+            let need_render_border =
+                self.options.row_border && (is_selected || !is_last_row || !is_filled);
 
             let mut tr = self.delegate.render_tr(row_ix, window, cx);
             let style = tr.style().clone();
@@ -2567,16 +2581,24 @@ where
                 .test_support()
                 // Row right click row style
                 .when(self.right_clicked_row == Some(row_ix), |this| {
-                    this.border_color(gpui::transparent_white()).child(
-                        div()
-                            .top(if row_ix == 0 { px(0.) } else { px(-1.) })
-                            .left(px(0.))
-                            .right(px(0.))
-                            .bottom(px(-1.))
-                            .absolute()
-                            .border_1()
-                            .border_color(cx.theme().selection),
-                    )
+                    // With row lines the ring covers the lines above and
+                    // below the row; without them it stays inside the row
+                    // and takes the row's own corners.
+                    let overlap = if self.options.row_border {
+                        px(-1.)
+                    } else {
+                        px(0.)
+                    };
+                    let mut ring = div()
+                        .top(if row_ix == 0 { px(0.) } else { overlap })
+                        .left(px(0.))
+                        .right(px(0.))
+                        .bottom(overlap)
+                        .absolute()
+                        .border_1()
+                        .border_color(cx.theme().selection);
+                    ring.style().corner_radii = style.corner_radii.clone();
+                    this.border_color(gpui::transparent_white()).child(ring)
                 })
                 .on_mouse_down(
                     MouseButton::Right,
@@ -2602,8 +2624,9 @@ where
                 .h_flex()
                 .w_full()
                 .h(row_height)
-                .border_b_1()
-                .border_color(cx.theme().table_row_border)
+                .when(self.options.row_border, |this| {
+                    this.border_b_1().border_color(cx.theme().table_row_border)
+                })
                 .when(is_stripe_row, |this| this.bg(cx.theme().tokens.table_even))
                 .when(self.cell_selectable && self.row_header, |this| {
                     // Render empty row header cell for fake rows
@@ -2797,6 +2820,11 @@ where
     }
 }
 impl<D> EventEmitter<TableEvent> for TableState<D> where D: TableDelegate {}
+
+/// The hover group of column `col_ix`'s header cell.
+fn col_header_group(col_ix: usize) -> SharedString {
+    SharedString::from(format!("col-header:{col_ix}"))
+}
 
 impl<D> Render for TableState<D>
 where
@@ -3577,6 +3605,59 @@ mod neath_tests {
                 .count(),
             1,
             "plain selected rows must use the semantic table-active surface"
+        );
+    }
+
+    /// Lines the table draws on its own: an edge under a row or a header row,
+    /// and the 1 px divider at a column's trailing edge.
+    fn painted_table_lines(cx: &mut VisualTestContext) -> usize {
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+            let row_line = cx.theme().table_row_border;
+            let rule = cx.theme().border;
+            let none = gpui::ScaledPixels::default();
+            window
+                .painted_quads()
+                .iter()
+                .filter(|quad| {
+                    let edge = quad.border_widths.bottom > none
+                        && quad.border_widths.top == none
+                        && (quad.border_color == row_line || quad.border_color == rule);
+                    let divider = quad.background == gpui::Background::from(row_line);
+                    edge || divider
+                })
+                .count()
+        })
+    }
+
+    #[gpui::test]
+    fn row_and_header_lines_can_be_turned_off(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (root, cx) = cx.add_window_view(|window, cx| TestRoot::new(3, window, cx));
+        let cx: &mut VisualTestContext = cx;
+        cx.run_until_parked();
+        let table = root.read_with(cx, |root, _| root.table.clone());
+
+        assert!(
+            painted_table_lines(cx) > 0,
+            "by default the header and the rows are ruled"
+        );
+
+        table.update(cx, |table, cx| {
+            table.options.row_border = false;
+            cx.notify();
+        });
+        let header_only = painted_table_lines(cx);
+        assert!(header_only > 0, "the header keeps its rule and dividers");
+
+        table.update(cx, |table, cx| {
+            table.options.header_border = false;
+            cx.notify();
+        });
+        assert_eq!(
+            painted_table_lines(cx),
+            0,
+            "with both off the table draws no line at rest"
         );
     }
 

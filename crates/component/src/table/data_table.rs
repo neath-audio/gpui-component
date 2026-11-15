@@ -37,6 +37,13 @@ pub(super) struct TableOptions {
     pub(super) bordered: bool,
     /// Draw the border on the inner edge of the fixed columns.
     pub(super) fixed_cols_border: bool,
+    /// Draw the line under each body row.
+    pub(super) row_border: bool,
+    /// Draw the rule under each header row and the divider at each column's
+    /// trailing edge.
+    pub(super) header_border: bool,
+    /// Show an unsorted column's sort icon only while its header is hovered.
+    pub(super) quiet_sort: bool,
     /// The cell size of the table.
     pub(super) size: Size,
     /// Height of each header row. `None` uses [`Size::table_row_height`].
@@ -51,6 +58,9 @@ impl Default for TableOptions {
             stripe: false,
             bordered: true,
             fixed_cols_border: true,
+            row_border: true,
+            header_border: true,
+            quiet_sort: false,
             size: Size::default(),
             header_row_height: None,
         }
@@ -164,6 +174,32 @@ where
     /// boundary is not drawn twice.
     pub fn fixed_cols_border(mut self, fixed_cols_border: bool) -> Self {
         self.options.fixed_cols_border = fixed_cols_border;
+        self
+    }
+
+    /// Set whether to draw the line under each body row, default to true.
+    ///
+    /// Turn it off when rows are told apart by their own hover and selection
+    /// shapes, such as rounded rows from [`TableDelegate::render_tr`].
+    pub fn row_border(mut self, row_border: bool) -> Self {
+        self.options.row_border = row_border;
+        self
+    }
+
+    /// Set whether to draw the rule under each header row and the divider at
+    /// each column's trailing edge, default to true.
+    ///
+    /// With it off, a column's divider still appears while its resize handle
+    /// is hovered or dragged.
+    pub fn header_border(mut self, header_border: bool) -> Self {
+        self.options.header_border = header_border;
+        self
+    }
+
+    /// Set whether an unsorted column hides its sort icon until its header is
+    /// hovered, default to false. The sorted column always shows its icon.
+    pub fn quiet_sort(mut self, quiet_sort: bool) -> Self {
+        self.options.quiet_sort = quiet_sort;
         self
     }
 
@@ -350,6 +386,9 @@ mod tests {
             .scroll_bounce(false)
             .header_row_height(px(32.))
             .fixed_cols_border(false)
+            .row_border(false)
+            .header_border(false)
+            .quiet_sort(true)
             .scrollbar_visible(false, true)
             .with_size(Size::Small)
             .focus_ring(false);
@@ -358,6 +397,9 @@ mod tests {
         assert_eq!(table.options.scroll_bounce, Some(false));
         assert_eq!(table.options.header_row_height, Some(px(32.)));
         assert!(!table.options.fixed_cols_border);
+        assert!(!table.options.row_border);
+        assert!(!table.options.header_border);
+        assert!(table.options.quiet_sort);
         assert!(!table.options.scrollbar_visible.right);
         assert!(table.options.scrollbar_visible.bottom);
         assert_eq!(table.options.size, Size::Small);
