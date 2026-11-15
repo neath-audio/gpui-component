@@ -24,6 +24,12 @@ use crate::{
 
 pub(crate) fn init(_: &mut App) {}
 
+/// Height of a sheet's title strip: a compact strip, not a window title bar.
+const TITLE_STRIP_HEIGHT: Pixels = px(32.);
+
+/// Height of a sheet's footer row.
+const FOOTER_HEIGHT: Pixels = px(40.);
+
 /// The settings for sheets.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[non_exhaustive]
@@ -101,6 +107,9 @@ impl Sheet {
     }
 
     /// Set whether the sheet should have an overlay, default is `true`.
+    ///
+    /// Without one the sheet is not modal: the rest of the window stays
+    /// usable and a click outside the sheet does not close it.
     pub fn overlay(mut self, overlay: bool) -> Self {
         self.overlay = overlay;
         self
@@ -169,8 +178,10 @@ impl RenderOnce for Sheet {
             paddings.bottom = pb.to_pixels(base_size, rem_size);
         }
 
+        // Without an overlay the sheet is not modal: the window behind it
+        // stays live, so nothing here may block its mouse events.
         let overlay = div()
-            .occlude()
+            .when(self.overlay, |this| this.occlude())
             .w(size.width)
             .h(size.height)
             .bg(overlay_color(self.overlay, cx));
@@ -181,7 +192,6 @@ impl RenderOnce for Sheet {
             .absolute()
             .occlude()
             .bg(cx.theme().tokens.background)
-            .border_color(cx.theme().border_strong)
             .shadow_xl()
             .refine_style(&self.style)
             .map(|this| {
@@ -192,25 +202,28 @@ impl RenderOnce for Sheet {
                     this.h(self.size)
                 }
             })
+            // No edge line: the shadow, and the overlay when there is one,
+            // set the sheet apart from the window.
             .map(|this| match self.placement {
-                Placement::Top => this.top(top).left_0().right_0().border_b_1(),
-                Placement::Right => this.top(top).right_0().bottom_0().border_l_1(),
-                Placement::Bottom => this.bottom_0().left_0().right_0().border_t_1(),
-                Placement::Left => this.top(top).left_0().bottom_0().border_r_1(),
+                Placement::Top => this.top(top).left_0().right_0(),
+                Placement::Right => this.top(top).right_0().bottom_0(),
+                Placement::Bottom => this.bottom_0().left_0().right_0(),
+                Placement::Left => this.top(top).left_0().bottom_0(),
             })
             .child(
-                // TitleBar
+                // Title strip
                 h_flex()
+                    .flex_none()
                     .justify_between()
-                    .pl_4()
-                    .pr_3()
-                    .py_2()
+                    .gap_2()
+                    .h(TITLE_STRIP_HEIGHT)
+                    .pl_3()
+                    .pr_1p5()
                     .w_full()
-                    .font_semibold()
                     .child(self.title.unwrap_or(div().into_any_element()))
                     .child(
                         Button::new("close")
-                            .small()
+                            .xsmall()
                             .ghost()
                             .icon(IconName::Close)
                             .accessibility_label("Close")
@@ -234,9 +247,10 @@ impl RenderOnce for Sheet {
                 // Footer
                 this.child(
                     h_flex()
+                        .flex_none()
                         .justify_between()
-                        .px_4()
-                        .py_3()
+                        .h(FOOTER_HEIGHT)
+                        .px_3()
                         .w_full()
                         .child(footer),
                 )
@@ -279,8 +293,8 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use gpui::{
-        AppContext as _, Context, Corners, Modifiers, Render, TestAppContext, VisualTestContext,
-        point,
+        AppContext as _, Context, Corners, Modifiers, Render, StatefulInteractiveElement as _,
+        TestAppContext, VisualTestContext, point,
     };
 
     use super::*;
@@ -292,6 +306,20 @@ mod tests {
     impl Render for SheetLayerHarness {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div().size_full()
+        }
+    }
+
+    struct LiveWindowHarness {
+        clicks: Rc<Cell<usize>>,
+    }
+
+    impl Render for LiveWindowHarness {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            let clicks = self.clicks.clone();
+            div()
+                .id("behind-the-sheet")
+                .size_full()
+                .on_click(move |_, _, _| clicks.set(clicks.get() + 1))
         }
     }
 
@@ -343,5 +371,49 @@ mod tests {
 
         assert!(closed.get());
         assert!(!cx.update(|window, cx| window.has_active_sheet(cx)));
+    }
+
+    #[gpui::test]
+    fn a_sheet_without_an_overlay_leaves_the_window_behind_it_usable(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |window, cx| {
+                let view = cx.new(|_| LiveWindowHarness { clicks });
+                Root::new(view, window, cx)
+            }
+        });
+        cx.update(|window, cx| {
+            window.open_sheet(cx, |sheet, _, _| sheet.overlay(false));
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_click(point(px(20.), px(100.)), Modifiers::default());
+
+        assert_eq!(clicks.get(), 1, "the click reached the window's content");
+        assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    }
+
+    #[gpui::test]
+    fn a_modal_sheet_keeps_clicks_from_the_window_behind_it(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let clicks = Rc::new(Cell::new(0));
+        let (_, cx) = cx.add_window_view({
+            let clicks = clicks.clone();
+            move |window, cx| {
+                let view = cx.new(|_| LiveWindowHarness { clicks });
+                Root::new(view, window, cx)
+            }
+        });
+        cx.update(|window, cx| {
+            window.open_sheet(cx, |sheet, _, _| sheet.overlay_closable(false));
+            window.draw(cx).clear(cx);
+        });
+
+        cx.simulate_click(point(px(20.), px(100.)), Modifiers::default());
+
+        assert_eq!(clicks.get(), 0);
+        assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
     }
 }
