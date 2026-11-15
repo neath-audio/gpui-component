@@ -1,6 +1,6 @@
 use crate::{
-    ActiveTheme, Colorize as _, Disableable, FocusableExt, Side, Sizable, Size, StyledExt,
-    ThemeStyled as _, text::Text, tooltip::ComponentTooltip,
+    ActiveTheme, Disableable, FocusableExt, Side, Sizable, Size, StyledExt, ThemeStyled as _,
+    text::Text, tooltip::ComponentTooltip,
 };
 use gpui::{
     App, Background, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
@@ -183,50 +183,29 @@ impl RenderOnce for Switch {
             .map(Background::from)
             .unwrap_or(cx.theme().tokens.switch_checked.into());
         let unchecked_bg: Background = cx.theme().tokens.switch.into();
-        // Zed's track edge in theme colors: unchecked, the input border, as on
-        // an unchecked Radio; checked, the checked fill mixed 30% toward the
-        // foreground.
-        let border_color = if checked {
-            self.color
-                .unwrap_or(cx.theme().switch_checked)
-                .mix_oklab(cx.theme().foreground, 0.7)
-        } else {
-            cx.theme().input
-        };
         // GPUI's element opacity multiplies each primitive's alpha instead of
         // compositing the subtree as one group, so fading the whole control
-        // would let the track show through the thumb. The track and its edge
-        // fade to half; the thumb takes the opaque color a grouped fade would
-        // leave over the page.
+        // would let the track show through the thumb. Fading the track alone
+        // lands on the pixels a grouped fade would: the thumb is `background`.
         let disabled_bg = if checked { checked_bg } else { unchecked_bg }.opacity(0.5);
-        let border_color = if self.disabled {
-            border_color.opacity(0.5)
+        let toggle_bg: Background = if checked {
+            cx.theme().tokens.switch_thumb_checked.into()
         } else {
-            border_color
-        };
-        let toggle_bg: Background = match (checked, self.disabled) {
-            (true, false) => cx.theme().tokens.switch_thumb_checked.into(),
-            (false, false) => cx.theme().tokens.switch_thumb.into(),
-            (true, true) => cx
-                .theme()
-                .switch_thumb_checked
-                .mix_oklab(cx.theme().background, 0.5)
-                .into(),
-            (false, true) => cx
-                .theme()
-                .switch_thumb
-                .mix_oklab(cx.theme().background, 0.5)
-                .into(),
+            cx.theme().tokens.switch_thumb.into()
         };
         let disabled_label_color = cx.theme().muted_foreground;
 
-        let (bg_width, bg_height, bar_width) = match self.size {
-            Size::XSmall | Size::Small => (px(26.), px(16.), px(10.)),
-            Size::Large => (px(36.), px(22.), px(14.)),
-            _ => (px(32.), px(20.), px(12.)),
+        let (bg_width, bg_height) = match self.size {
+            Size::XSmall | Size::Small => (px(28.), px(16.)),
+            Size::Large => (px(44.), px(24.)),
+            _ => (px(36.), px(20.)),
         };
-        // A 1px border plus 2px of padding.
-        let inset = px(3.);
+        let bar_width = match self.size {
+            Size::XSmall | Size::Small => px(12.),
+            Size::Large => px(20.),
+            _ => px(16.),
+        };
+        let inset = px(2.);
         let radius = if cx.theme().radius >= px(4.) {
             bg_height
         } else {
@@ -294,15 +273,15 @@ impl RenderOnce for Switch {
                             .rounded(radius)
                             .flex()
                             .items_center()
-                            // The thumb inset is a 1px border plus padding, not
-                            // a wider border: the focus ring tints the border
+                            // The thumb inset is a 1px border plus 1px padding,
+                            // not a 2px border: the focus ring tints the border
                             // solid, and that 1px line is what keeps the ring
                             // visible on an unchecked track. Its 50% halo alone
                             // lands within a few values of `switch.background`
                             // in both default modes.
                             .border_1()
-                            .border_color(border_color)
-                            .px(inset - px(1.))
+                            .border_color(cx.theme().transparent)
+                            .p(inset - px(1.))
                             .when(!checked, |this| this.bg(unchecked_bg))
                             .styles(|styles| {
                                 styles
@@ -575,9 +554,9 @@ mod tests {
 
         cx.update(crate::init);
         for (size, width, height) in [
-            (Size::Small, 26., 16.),
-            (Size::Medium, 32., 20.),
-            (Size::Large, 36., 22.),
+            (Size::Small, 28., 16.),
+            (Size::Medium, 36., 20.),
+            (Size::Large, 44., 24.),
         ] {
             for checked in [false, true] {
                 for disabled in [false, true] {

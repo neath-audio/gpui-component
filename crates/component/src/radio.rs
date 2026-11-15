@@ -1,8 +1,8 @@
 use std::{rc::Rc, time::Duration};
 
 use crate::{
-    ActiveTheme, AxisExt, Sizable, Size, StyledExt, h_flex, label, text::Text,
-    tooltip::ComponentTooltip, v_flex,
+    ActiveTheme, AxisExt, Sizable, Size, StyledExt, checkbox::checkbox_check_icon, h_flex, label,
+    text::Text, tooltip::ComponentTooltip, v_flex,
 };
 use crate::{StyleSized as _, ThemeStyled as _};
 use gpui::{
@@ -200,14 +200,10 @@ impl RenderOnce for Radio {
         } else {
             (cx.theme().input, cx.theme().input.opacity(0.5))
         };
-        let (border_color, bg, dot) = if disabled {
-            (
-                border_color.opacity(0.5),
-                bg.opacity(0.5),
-                cx.theme().primary_foreground.opacity(0.5),
-            )
+        let (border_color, bg) = if disabled {
+            (border_color.opacity(0.5), bg.opacity(0.5))
         } else {
-            (border_color, bg, cx.theme().primary_foreground)
+            (border_color, bg)
         };
         // The indicator sits at the top of the row so a wrapped label hangs
         // below it. This offset centers it on the first line, a Label line:
@@ -245,10 +241,7 @@ impl RenderOnce for Radio {
             .refine_style(&self.style)
             .child(
                 div()
-                    .id("radio-indicator")
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .relative()
                     .when(cfg!(test), |this| {
                         this.debug_selector(|| "radio-indicator".into())
                     })
@@ -263,14 +256,9 @@ impl RenderOnce for Radio {
                         true if disabled => this.bg(bg),
                         true => this.bg(cx.theme().tokens.primary),
                     })
-                    .when(checked, |this| {
-                        this.child(
-                            div()
-                                .size(indicator_size * 0.5)
-                                .rounded_full_style(cx)
-                                .bg(dot),
-                        )
-                    }),
+                    .child(checkbox_check_icon(
+                        self.id, self.size, checked, disabled, window, cx,
+                    )),
             )
             .when(!self.children.is_empty() || self.label.is_some(), |this| {
                 this.child(
