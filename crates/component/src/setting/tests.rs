@@ -607,6 +607,93 @@ fn group_variant_overrides_the_settings_default(cx: &mut TestAppContext) {
     );
 }
 
+struct ContainerHost {
+    /// Space the page's container keeps to itself on the page's leading side.
+    page_inset: Pixels,
+}
+
+impl Render for ContainerHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let page_inset = self.page_inset;
+        let reports_layout = SettingItem::render(|options, _, _| {
+            let selector = match options.layout() {
+                Axis::Vertical => "item-stacked",
+                Axis::Horizontal => "item-inline",
+            };
+            div()
+                .h(px(40.))
+                .child("Setting")
+                .debug_selector(move || selector.into())
+        });
+        let settings = Settings::new("container-test")
+            .page(SettingPage::new("General").group(SettingGroup::new().item(reports_layout)))
+            .sidebar_container(|sidebar, _, _| {
+                div()
+                    .size_full()
+                    .debug_selector(|| "sidebar-container".into())
+                    .child(sidebar)
+                    .into_any_element()
+            })
+            .page_container(move |page, _, _| {
+                div()
+                    .size_full()
+                    .pl(page_inset)
+                    .debug_selector(|| "page-container".into())
+                    .child(page)
+                    .into_any_element()
+            });
+        div()
+            .size_full()
+            .child(settings.render(window, cx).into_any_element())
+    }
+}
+
+#[gpui::test]
+fn pane_containers_fill_their_panels_and_the_page_stacks_by_its_own_width(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::Theme::global_mut(cx).font_size = px(16.);
+    });
+    let open_window = |page_inset: f32, cx: &mut TestAppContext| {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| ContainerHost {
+                page_inset: px(page_inset),
+            });
+            Root::new(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1000.), px(700.)));
+        draw(cx);
+        let sidebar = cx.debug_bounds("sidebar-container").unwrap();
+        let page = cx.debug_bounds("page-container").unwrap();
+        // Each container is its whole panel: together they cover the window,
+        // meeting where the sidebar ends.
+        assert_eq!(f64::from(sidebar.left()), 0.);
+        assert!(sidebar.size.width >= px(160.) && sidebar.size.width <= px(360.));
+        assert_eq!(page.left(), sidebar.right());
+        assert_eq!(f64::from(page.right()), 1000.);
+        assert_eq!(f64::from(sidebar.size.height), 700.);
+        assert_eq!(f64::from(page.size.height), 700.);
+        (
+            page,
+            cx.debug_bounds("item-inline"),
+            cx.debug_bounds("item-stacked"),
+        )
+    };
+
+    // The container leaves the page its whole panel, at least 640px wide:
+    // fields sit beside their labels.
+    let (_, inline, stacked) = open_window(0., cx);
+    assert!(inline.is_some() && stacked.is_none());
+    // The same panel, but the container keeps 400px of it: the page has at
+    // most 440px, under the stacked layout's limit, so its items stack. The
+    // panel alone is still wide enough for the inline layout.
+    let (page, inline, stacked) = open_window(400., cx);
+    assert!(page.size.width > STACKED_LAYOUT_MAX_WIDTH);
+    assert!(inline.is_none());
+    let stacked = stacked.expect("the item stacks");
+    assert!(stacked.left() >= page.left() + px(400.));
+}
+
 #[gpui::test]
 fn selecting_a_group_from_another_page_scrolls_to_it(cx: &mut TestAppContext) {
     let (host, cx) = setup(cx);

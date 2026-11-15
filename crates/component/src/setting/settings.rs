@@ -1,4 +1,4 @@
-use std::{collections::HashMap, ops::Range};
+use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use crate::{
     Icon, IconName, Sizable, Size, StyledExt,
@@ -11,13 +11,17 @@ use crate::{
     sidebar::{Sidebar, SidebarMenu, SidebarMenuItem},
 };
 use gpui::{
-    App, AppContext as _, Axis, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, StyleRefinement, Styled, Window, container_query, div,
-    prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, AppContext as _, Axis, ElementId, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, RenderOnce, StyleRefinement, Styled, Window,
+    container_query, div, prelude::FluentBuilder as _, px, relative,
 };
 use rust_i18n::t;
 
 const STACKED_LAYOUT_MAX_WIDTH: Pixels = px(480.);
+
+/// Puts one of the two panes, already rendered, inside a container of the
+/// application's own.
+type PaneContainer = Rc<dyn Fn(AnyElement, &mut Window, &mut App) -> AnyElement>;
 
 /// The settings structure containing multiple pages for app settings.
 ///
@@ -40,6 +44,8 @@ pub struct Settings {
     sidebar_width: Pixels,
     sidebar_size_range: Range<Pixels>,
     sidebar_style: StyleRefinement,
+    sidebar_container: Option<PaneContainer>,
+    page_container: Option<PaneContainer>,
     default_selected_index: SelectIndex,
     header_style: StyleRefinement,
     search_input: Option<Entity<InputState>>,
@@ -57,6 +63,8 @@ impl Settings {
             sidebar_width: px(250.0),
             sidebar_size_range: px(160.0)..px(360.0),
             sidebar_style: StyleRefinement::default(),
+            sidebar_container: None,
+            page_container: None,
             default_selected_index: SelectIndex::default(),
             header_style: StyleRefinement::default(),
             search_input: None,
@@ -115,6 +123,34 @@ impl Settings {
     /// Set the style refinement for the sidebar.
     pub fn sidebar_style(mut self, style: &StyleRefinement) -> Self {
         self.sidebar_style = style.clone();
+        self
+    }
+
+    /// Put the sidebar inside a container of the application's own, for
+    /// example a card with its own background and rounded corners.
+    ///
+    /// The container receives the rendered sidebar and fills the sidebar's
+    /// panel, so [`Self::sidebar_width`] and the resize range keep meaning the
+    /// width of what the container draws.
+    pub fn sidebar_container(
+        mut self,
+        container: impl Fn(AnyElement, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.sidebar_container = Some(Rc::new(container));
+        self
+    }
+
+    /// Put the page inside a container of the application's own, for example
+    /// a card set a gap apart from the sidebar.
+    ///
+    /// The container receives the rendered page and fills the page's panel.
+    /// Narrow pages stack each item's field under its label by the width the
+    /// container leaves the page, not by the panel's width.
+    pub fn page_container(
+        mut self,
+        container: impl Fn(AnyElement, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.page_container = Some(Rc::new(container));
         self
     }
 
@@ -601,24 +637,36 @@ impl RenderOnce for Settings {
         let sidebar = self
             .render_sidebar(&state, &filter, window, cx)
             .into_any_element();
+        let sidebar = match &self.sidebar_container {
+            Some(container) => container(sidebar, window, cx),
+            None => sidebar,
+        };
+        let id = self.id.clone();
+        let sidebar_width = self.sidebar_width;
+        let page_container = self.page_container.clone();
+        // The query sits inside the container, so it measures the page itself.
+        let page = container_query(move |size, window, cx| {
+            let options = options.with_layout(if size.width <= STACKED_LAYOUT_MAX_WIDTH {
+                Axis::Vertical
+            } else {
+                Axis::Horizontal
+            });
+            self.render_active_page(&state, &filter, &options, window, cx)
+        })
+        .into_any_element();
+        let page = match page_container {
+            Some(container) => container(page, window, cx),
+            None => page,
+        };
 
-        h_resizable(self.id.clone())
+        h_resizable(id)
             .child(
                 resizable_panel()
-                    .size(self.sidebar_width)
+                    .size(sidebar_width)
                     .size_range(sidebar_size_range)
                     .child(sidebar),
             )
-            .child(
-                resizable_panel().child(container_query(move |size, window, cx| {
-                    let options = options.with_layout(if size.width <= STACKED_LAYOUT_MAX_WIDTH {
-                        Axis::Vertical
-                    } else {
-                        Axis::Horizontal
-                    });
-                    self.render_active_page(&state, &filter, &options, window, cx)
-                })),
-            )
+            .child(resizable_panel().child(page))
     }
 }
 

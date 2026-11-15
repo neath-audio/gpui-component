@@ -116,6 +116,32 @@ SettingGroup::new()
     .items(vec![...])
 ```
 
+### 面板容器
+
+侧边栏和页面可以各自放进应用自己的容器，例如中间留有间距的两张卡片。容器
+接收已渲染的面板内容，并填满该面板所在的 panel，因此侧边栏宽度和可调整范围
+的含义不变。页面是否改用窄布局，取决于容器留给页面的宽度。
+
+```rust
+Settings::new("my-settings")
+    .sidebar_container(|sidebar, _, cx| {
+        div()
+            .size_full()
+            .rounded(cx.theme().radius_lg)
+            .overflow_hidden()
+            .child(sidebar)
+            .into_any_element()
+    })
+    .page_container(|page, _, cx| {
+        div()
+            .size_full()
+            .pl_2()
+            .child(div().size_full().bg(cx.theme().background).child(page))
+            .into_any_element()
+    })
+    .pages(vec![...])
+```
+
 ## Setting Page
 
 ### 基础页面

@@ -120,6 +120,34 @@ SettingGroup::new()
     .items(vec![...])
 ```
 
+### Pane Containers
+
+The sidebar and the page can each sit inside a container of your own, for
+example two cards with a gap between them. Each container receives the rendered
+pane and fills that pane's panel, so the sidebar width and its resize range
+keep their meaning. Narrow pages stack by the width the container leaves the
+page.
+
+```rust
+Settings::new("my-settings")
+    .sidebar_container(|sidebar, _, cx| {
+        div()
+            .size_full()
+            .rounded(cx.theme().radius_lg)
+            .overflow_hidden()
+            .child(sidebar)
+            .into_any_element()
+    })
+    .page_container(|page, _, cx| {
+        div()
+            .size_full()
+            .pl_2()
+            .child(div().size_full().bg(cx.theme().background).child(page))
+            .into_any_element()
+    })
+    .pages(vec![...])
+```
+
 ## Setting Page
 
 ### Basic Page
