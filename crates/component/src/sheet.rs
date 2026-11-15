@@ -24,8 +24,9 @@ use crate::{
 
 pub(crate) fn init(_: &mut App) {}
 
-/// Height of a sheet's title strip: a compact strip, not a window title bar.
-const TITLE_STRIP_HEIGHT: Pixels = px(32.);
+/// Height of a sheet's title strip: room for a large (15) title with air
+/// above and below it, still short of a window title bar.
+const TITLE_STRIP_HEIGHT: Pixels = px(40.);
 
 /// Height of a sheet's footer row.
 const FOOTER_HEIGHT: Pixels = px(40.);
@@ -218,12 +219,12 @@ impl RenderOnce for Sheet {
                     .gap_2()
                     .h(TITLE_STRIP_HEIGHT)
                     .pl_3()
-                    .pr_1p5()
+                    .pr_2()
                     .w_full()
                     .child(self.title.unwrap_or(div().into_any_element()))
                     .child(
                         Button::new("close")
-                            .xsmall()
+                            .small()
                             .ghost()
                             .icon(IconName::Close)
                             .accessibility_label("Close")
