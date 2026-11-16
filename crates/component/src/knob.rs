@@ -255,6 +255,17 @@ impl KnobMemory {
     }
 }
 
+/// How a [`Knob`]'s dial is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KnobFace {
+    /// A cap inside the ring, with a short mark near its edge.
+    #[default]
+    Cap,
+    /// No cap: a needle runs from the centre toward the ring. The ring, the value arc and the
+    /// needle have round ends.
+    Needle,
+}
+
 /// A numeric dial. Drag up to increase, down to decrease; Shift drags at a tenth of the speed.
 /// Arrow keys step, Home and End select the limits, and a double-click resets. The owner
 /// supplies `value` and accepts changes through `on_change`.
@@ -273,6 +284,7 @@ pub struct Knob {
     size: Size,
     diameter: Option<AbsoluteLength>,
     stroke_width: AbsoluteLength,
+    face: KnobFace,
     bipolar: bool,
     bipolar_origin: Option<f32>,
     disabled: bool,
@@ -303,6 +315,7 @@ impl Knob {
             size: Size::Medium,
             diameter: None,
             stroke_width: rems(0.125).into(),
+            face: KnobFace::default(),
             bipolar: false,
             bipolar_origin: None,
             disabled: false,
@@ -358,6 +371,12 @@ impl Knob {
     /// Override the size presets. Values below 12 px are ignored.
     pub fn diameter(mut self, diameter: impl Into<AbsoluteLength>) -> Self {
         self.diameter = Some(diameter.into());
+        self
+    }
+
+    /// Choose how the dial is drawn. The default is [`KnobFace::Cap`].
+    pub fn face(mut self, face: KnobFace) -> Self {
+        self.face = face;
         self
     }
 
@@ -463,6 +482,70 @@ impl Knob {
     }
 }
 
+/// How far the needle reaches from the centre, as a share of the ring's radius.
+const NEEDLE_REACH: f32 = 0.775;
+
+/// The points of an arc from `start` to `end` degrees around `center`.
+fn arc_points(
+    center: gpui::Point<Pixels>,
+    radius: Pixels,
+    start: f32,
+    end: f32,
+) -> Vec<gpui::Point<Pixels>> {
+    const STEPS: usize = 48;
+    (0..=STEPS)
+        .map(|index| {
+            let angle = (start + (end - start) * index as f32 / STEPS as f32).to_radians();
+            center + point(radius * angle.cos(), radius * angle.sin())
+        })
+        .collect()
+}
+
+/// The closed outline of a line of `width` through `line`, with round ends: one side of the
+/// line, a half circle around its last point, the other side back, and a half circle around its
+/// first point. One shape, so a translucent color covers every part of it once.
+fn round_line_outline(line: &[gpui::Point<Pixels>], width: Pixels) -> Vec<gpui::Point<Pixels>> {
+    const CAP_STEPS: usize = 8;
+    let (Some(&first), Some(&last)) = (line.first(), line.last()) else {
+        return Vec::new();
+    };
+    if line.len() < 2 {
+        return Vec::new();
+    }
+    let half = width / 2.;
+    // The direction the line runs at each point, as an angle.
+    let heading = |index: usize| {
+        let from = line[index.saturating_sub(1)];
+        let to = line[(index + 1).min(line.len() - 1)];
+        f32::from(to.y - from.y).atan2(f32::from(to.x - from.x))
+    };
+    let offset =
+        |at: gpui::Point<Pixels>, angle: f32| at + point(half * angle.cos(), half * angle.sin());
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let mut outline = Vec::with_capacity(line.len() * 2 + CAP_STEPS * 2);
+    for (index, &at) in line.iter().enumerate() {
+        outline.push(offset(at, heading(index) - quarter));
+    }
+    let end = heading(line.len() - 1);
+    for step in 1..CAP_STEPS {
+        outline.push(offset(
+            last,
+            end - quarter + std::f32::consts::PI * step as f32 / CAP_STEPS as f32,
+        ));
+    }
+    for (index, &at) in line.iter().enumerate().rev() {
+        outline.push(offset(at, heading(index) + quarter));
+    }
+    let start = heading(0);
+    for step in 1..CAP_STEPS {
+        outline.push(offset(
+            first,
+            start + quarter + std::f32::consts::PI * step as f32 / CAP_STEPS as f32,
+        ));
+    }
+    outline
+}
+
 impl Disableable for Knob {
     fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
@@ -565,6 +648,7 @@ impl RenderOnce for Knob {
             .then(|| self.bipolar_origin.unwrap_or_else(|| range.centre()));
         let (arc_start, arc_end) = value_arc(range, value, origin);
         let stroke = self.stroke_width.to_pixels(rem_size).min(diameter / 6.);
+        let face = self.face;
 
         // The caption is a label, which sets its own size and weight, so the column is measured
         // at those whatever text style the caller gives the knob. The rest, such as the font
@@ -679,39 +763,70 @@ impl RenderOnce for Knob {
             |_, _, _| (),
             move |bounds: Bounds<Pixels>, _, window: &mut Window, _| {
                 let center = bounds.center();
-                let radius = bounds.size.width / 2. - stroke;
-                let mut paint_arc = |start: f32, end: f32, color| {
-                    if end <= start {
-                        return;
-                    }
-                    let mut path = PathBuilder::stroke(stroke);
-                    for index in 0..=48 {
-                        let angle = (start + (end - start) * index as f32 / 48.).to_radians();
-                        let point = center + point(radius * angle.cos(), radius * angle.sin());
-                        if index == 0 {
-                            path.move_to(point);
-                        } else {
-                            path.line_to(point);
+                let angle = pointer_angle.to_radians();
+                let toward =
+                    |length: Pixels| center + point(length * angle.cos(), length * angle.sin());
+                match face {
+                    KnobFace::Cap => {
+                        let radius = bounds.size.width / 2. - stroke;
+                        let mut paint_arc = |start: f32, end: f32, color| {
+                            if end <= start {
+                                return;
+                            }
+                            let mut path = PathBuilder::stroke(stroke);
+                            for (index, point) in arc_points(center, radius, start, end)
+                                .into_iter()
+                                .enumerate()
+                            {
+                                if index == 0 {
+                                    path.move_to(point);
+                                } else {
+                                    path.line_to(point);
+                                }
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, color);
+                            }
+                        };
+                        paint_arc(sweep_angle(0.), sweep_angle(1.), track);
+                        paint_arc(arc_start, arc_end, arc);
+                        let inner = bounds.inset(stroke * 3.);
+                        window.paint_quad(fill(inner, surface).corner_radii(inner.size.width / 2.));
+                        let mut indicator = PathBuilder::stroke(stroke);
+                        indicator.move_to(toward(radius * 0.35));
+                        indicator.line_to(toward(radius * 0.68));
+                        if let Ok(path) = indicator.build() {
+                            window.paint_path(path, pointer);
                         }
                     }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, color);
+                    KnobFace::Needle => {
+                        // The ring stands half a stroke further in than the cap face's, so its
+                        // round ends stay inside the dial.
+                        let radius = bounds.size.width / 2. - stroke * 1.5;
+                        let mut paint_line = |line: &[gpui::Point<Pixels>], color| {
+                            let mut outline = round_line_outline(line, stroke).into_iter();
+                            let Some(first) = outline.next() else {
+                                return;
+                            };
+                            let mut path = PathBuilder::fill();
+                            path.move_to(first);
+                            for point in outline {
+                                path.line_to(point);
+                            }
+                            path.close();
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, color);
+                            }
+                        };
+                        paint_line(
+                            &arc_points(center, radius, sweep_angle(0.), sweep_angle(1.)),
+                            track,
+                        );
+                        if arc_end > arc_start {
+                            paint_line(&arc_points(center, radius, arc_start, arc_end), arc);
+                        }
+                        paint_line(&[center, toward(radius * NEEDLE_REACH)], pointer);
                     }
-                };
-                paint_arc(sweep_angle(0.), sweep_angle(1.), track);
-                paint_arc(arc_start, arc_end, arc);
-                let inner = bounds.inset(stroke * 3.);
-                window.paint_quad(fill(inner, surface).corner_radii(inner.size.width / 2.));
-                let angle = pointer_angle.to_radians();
-                let mut indicator = PathBuilder::stroke(stroke);
-                indicator.move_to(
-                    center + point(radius * 0.35 * angle.cos(), radius * 0.35 * angle.sin()),
-                );
-                indicator.line_to(
-                    center + point(radius * 0.68 * angle.cos(), radius * 0.68 * angle.sin()),
-                );
-                if let Ok(path) = indicator.build() {
-                    window.paint_path(path, pointer);
                 }
 
                 // Listen at the window during a captured drag, including outside the dial.
@@ -979,7 +1094,7 @@ impl<E: Element> Element for Semantics<E> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Knob, Range, value_arc};
+    use super::{Knob, KnobFace, Range, round_line_outline, value_arc};
     use crate::{Disableable as _, Sizable as _, Size};
     use gpui::{
         Context, Element as _, IntoElement, Modifiers, MouseButton, Pixels, Point, Render,
@@ -1606,5 +1721,77 @@ mod tests {
             assert_eq!(visual.debug_bounds("knob-control").unwrap(), control);
             assert_eq!(visual.debug_bounds("knob-dial").unwrap(), dial);
         }
+    }
+
+    #[test]
+    fn a_round_line_outline_keeps_half_the_width_from_the_line_all_the_way_round() {
+        let line = [point(px(0.), px(0.)), point(px(10.), px(0.))];
+        let outline = round_line_outline(&line, px(2.));
+        assert!(outline.len() > 4);
+        for at in &outline {
+            let (x, y) = (f32::from(at.x), f32::from(at.y));
+            // Distance to the segment from (0, 0) to (10, 0).
+            let nearest = x.clamp(0., 10.);
+            let distance = ((x - nearest).powi(2) + y.powi(2)).sqrt();
+            assert!((distance - 1.).abs() < 1e-3, "{x}, {y} is {distance} away");
+        }
+        // The ends are round: the outline reaches half the width past both.
+        let reach = |pick: fn(f32, f32) -> f32, from: f32| {
+            outline.iter().map(|at| f32::from(at.x)).fold(from, pick)
+        };
+        assert!((reach(f32::min, f32::MAX) + 1.).abs() < 1e-3);
+        assert!((reach(f32::max, f32::MIN) - 11.).abs() < 1e-3);
+        // Nothing to draw through fewer than two points.
+        assert!(round_line_outline(&line[..1], px(2.)).is_empty());
+    }
+
+    struct FaceProbe {
+        face: KnobFace,
+        value: f32,
+    }
+
+    impl Render for FaceProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity().downgrade();
+            div().p(px(220.)).child(
+                Knob::new("dial")
+                    .accessibility_label("Offset")
+                    .face(self.face)
+                    .bipolar(true)
+                    .value(self.value)
+                    .on_change(move |value, _, cx| {
+                        view.update(cx, |this, cx| {
+                            this.value = value;
+                            cx.notify();
+                        })
+                        .unwrap()
+                    }),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn the_needle_face_takes_the_same_room_and_drags_like_the_cap_face(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let mut seen = Vec::new();
+        for face in [KnobFace::Cap, KnobFace::Needle] {
+            let (view, visual) = cx.add_window_view(|window, _| {
+                window.activate_window();
+                FaceProbe { face, value: 30. }
+            });
+            visual.simulate_resize(size(px(800.), px(800.)));
+            draw(visual);
+
+            let bounds = visual.debug_bounds("knob-control").unwrap();
+            let start = bounds.center();
+            visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+            let dragged = start - point(px(0.), px(40.));
+            visual.simulate_mouse_move(dragged, MouseButton::Left, Default::default());
+            visual.simulate_mouse_up(dragged, MouseButton::Left, Default::default());
+            draw(visual);
+            seen.push((bounds, view.read_with(visual, |view, _| view.value)));
+        }
+        assert!(seen[0].1 > 30.);
+        assert_eq!(seen[0], seen[1]);
     }
 }

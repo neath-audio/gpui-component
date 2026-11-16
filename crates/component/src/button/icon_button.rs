@@ -11,8 +11,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Corners, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, div, prelude::FluentBuilder, px,
+    ParentElement, Refineable as _, RenderOnce, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_base::{Button as BaseButton, Toggle as BaseToggle};
 
@@ -107,6 +107,7 @@ impl IconChrome {
         let icon_size = self.icon_size;
         let fill_corners = self.fill_corners;
         let instance_style = self.instance_style.clone();
+        let own_corners = instance_style.corner_radii.clone();
 
         this.cursor_default()
             .flex()
@@ -140,8 +141,9 @@ impl IconChrome {
                     this.hover(move |s| s.bg(hover))
                         .active(move |s| s.bg(pressed_fill))
                 } else {
-                    this.hover(move |s| s.text_color(hover))
-                        .active(move |s| s.text_color(hover).bg(pressed_flash).rounded(px(4.)))
+                    this.hover(move |s| s.text_color(hover)).active(move |s| {
+                        pressed_flash_style(s.text_color(hover), pressed_flash, &own_corners)
+                    })
                 }
             })
             .when_some(self.tooltip, |this, tooltip| {
@@ -159,6 +161,18 @@ impl IconChrome {
                 this.child(div().flex_none().font_semibold().child(label))
             })
     }
+}
+
+/// The flash under a pressed, unfilled button: rounded by 4, unless the button sets corners of
+/// its own (a round button, say), which it then keeps while pressed.
+fn pressed_flash_style(
+    style: StyleRefinement,
+    flash: Hsla,
+    own_corners: &gpui::CornersRefinement<gpui::AbsoluteLength>,
+) -> StyleRefinement {
+    let mut style = style.bg(flash).rounded(px(4.));
+    style.corner_radii.refine(own_corners);
+    style
 }
 
 fn all_corners() -> Corners<bool> {
@@ -626,6 +640,30 @@ mod tests {
         rc::Rc,
         sync::{Arc, Mutex},
     };
+
+    #[test]
+    fn a_pressed_flash_keeps_the_corners_a_button_sets_for_itself() {
+        let flash = gpui::black();
+        let radii = |style: &StyleRefinement| {
+            let corners = &style.corner_radii;
+            [
+                corners.top_left,
+                corners.top_right,
+                corners.bottom_right,
+                corners.bottom_left,
+            ]
+        };
+
+        // A plain icon button: the flash is rounded by 4.
+        let plain = pressed_flash_style(StyleRefinement::default(), flash, &Default::default());
+        assert_eq!(radii(&plain), [Some(px(4.).into()); 4]);
+
+        // A round one stays round while pressed.
+        let round = StyleRefinement::default().rounded_full();
+        let pressed = pressed_flash_style(StyleRefinement::default(), flash, &round.corner_radii);
+        assert_eq!(radii(&pressed), radii(&round));
+        assert_ne!(radii(&pressed), radii(&plain));
+    }
 
     #[gpui::test]
     fn tint_tiers_follow_spec(cx: &mut TestAppContext) {
