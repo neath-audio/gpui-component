@@ -62,6 +62,7 @@ pub struct Sheet {
     children: Vec<AnyElement>,
     overlay: bool,
     overlay_closable: bool,
+    slide_in: bool,
 }
 
 impl Sheet {
@@ -79,6 +80,7 @@ impl Sheet {
             children: Vec::new(),
             overlay: true,
             overlay_closable: true,
+            slide_in: true,
             on_close: Rc::new(|_, _, _| {}),
         }
     }
@@ -119,6 +121,16 @@ impl Sheet {
     /// Set whether the sheet should be closable by clicking the overlay, default is `true`.
     pub fn overlay_closable(mut self, overlay_closable: bool) -> Self {
         self.overlay_closable = overlay_closable;
+        self
+    }
+
+    /// Set whether the sheet slides in from its edge when it opens, default
+    /// is `true`.
+    ///
+    /// Without the slide it appears in place on its first frame, in step
+    /// with anything the window moves to make room for it.
+    pub fn slide_in(mut self, slide_in: bool) -> Self {
+        self.slide_in = slide_in;
         self
     }
 
@@ -255,21 +267,29 @@ impl RenderOnce for Sheet {
                         .w_full()
                         .child(footer),
                 )
-            })
-            .with_animation(
-                "slide",
-                Animation::new(Duration::from_secs_f64(0.15)),
-                move |this, delta| {
-                    let y = px(-100.) + delta * px(100.);
-                    this.map(|this| match placement {
-                        Placement::Top => this.top(top + y),
-                        Placement::Right => this.right(y),
-                        Placement::Bottom => this.bottom(y),
-                        Placement::Left => this.left(y),
-                    })
-                },
-            );
-        let surface = surface.text_selection_scope(selection_scope);
+            });
+        let surface = if self.slide_in {
+            surface
+                .with_animation(
+                    "slide",
+                    Animation::new(Duration::from_secs_f64(0.15)),
+                    move |this, delta| {
+                        let y = px(-100.) + delta * px(100.);
+                        this.map(|this| match placement {
+                            Placement::Top => this.top(top + y),
+                            Placement::Right => this.right(y),
+                            Placement::Bottom => this.bottom(y),
+                            Placement::Left => this.left(y),
+                        })
+                    },
+                )
+                .text_selection_scope(selection_scope)
+                .into_any_element()
+        } else {
+            surface
+                .text_selection_scope(selection_scope)
+                .into_any_element()
+        };
 
         BaseSheet::new(cx)
             .top(frame_insets.top)
@@ -416,5 +436,39 @@ mod tests {
 
         assert_eq!(clicks.get(), 0);
         assert!(cx.update(|window, cx| window.has_active_sheet(cx)));
+    }
+
+    /// Opens a 200-tall bottom sheet and returns where its first child's
+    /// top sits on the first frame, with where it sits once in place.
+    fn first_frame_child_top(
+        cx: &mut TestAppContext,
+        slide_in: bool,
+    ) -> (gpui::Pixels, gpui::Pixels) {
+        let cx = harness(cx);
+        cx.update(|window, cx| {
+            window.open_sheet_at(Placement::Bottom, cx, move |sheet, _, _| {
+                sheet
+                    .slide_in(slide_in)
+                    .overlay(false)
+                    .size(px(200.))
+                    .child(div().debug_selector(|| "sheet-child".into()).h(px(10.)))
+            });
+            window.draw(cx).clear(cx);
+        });
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let child = cx.debug_bounds("sheet-child").expect("sheet child");
+        (child.top(), viewport.height - px(200.) + TITLE_STRIP_HEIGHT)
+    }
+
+    #[gpui::test]
+    fn a_sheet_without_the_slide_is_in_place_on_its_first_frame(cx: &mut TestAppContext) {
+        let (top, in_place) = first_frame_child_top(cx, false);
+        assert_eq!(top, in_place);
+    }
+
+    #[gpui::test]
+    fn a_sheet_slides_in_by_default(cx: &mut TestAppContext) {
+        let (top, in_place) = first_frame_child_top(cx, true);
+        assert!(top > in_place, "still below its place on the first frame");
     }
 }
