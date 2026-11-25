@@ -680,6 +680,33 @@ pub struct ThemeConfigColors {
     /// color painted over it.
     #[serde(rename = "frame.background")]
     pub frame: Option<SharedString>,
+    /// Divider lines between two areas and separators in menus and lists. Unset, it is the
+    /// border color.
+    #[serde(rename = "divider")]
+    pub divider: Option<SharedString>,
+    /// The fill of text fields and of the controls drawn like one. Unset, a dark theme takes a
+    /// faint copy of the input border color and a light theme the background color.
+    #[serde(rename = "input.background")]
+    pub input_fill: Option<SharedString>,
+    /// Lines on the frame, such as the outline of controls placed on it. Unset, it is the input
+    /// border color.
+    #[serde(rename = "frame.border")]
+    pub frame_border: Option<SharedString>,
+    /// Waveform header background color. Unset, it is the sidebar color.
+    #[serde(rename = "waveform.header.background")]
+    pub waveform_header: Option<SharedString>,
+    /// Waveform header text color. Unset, it is the table head text color.
+    #[serde(rename = "waveform.header.foreground")]
+    pub waveform_header_foreground: Option<SharedString>,
+    /// Tile background color, for the tiles of an empty state. Unset, it is the table head color.
+    #[serde(rename = "tile.background")]
+    pub tile: Option<SharedString>,
+    /// Lit star and pin color. Unset, it is the warning color.
+    #[serde(rename = "star")]
+    pub star: Option<SharedString>,
+    /// The bar that marks a similarity search. Unset, it is the warning color.
+    #[serde(rename = "similarity.bar")]
+    pub similarity_bar: Option<SharedString>,
 
     /// Base blue color.
     #[serde(rename = "base.blue")]
@@ -757,7 +784,7 @@ pub struct ThemeConfigColors {
     /// Knob track background color.
     #[serde(rename = "knob.background")]
     pub knob: Option<SharedString>,
-    /// Knob value background color.
+    /// Knob value background color: the lit arc. Unset, it is the primary color.
     #[serde(rename = "knob.value.background")]
     pub knob_value: Option<SharedString>,
     /// Knob pointer foreground color.
@@ -1314,8 +1341,29 @@ impl ThemeColor {
         apply_background_color!(transport, fallback = tokens.background);
         apply_color!(transport_border, fallback = self.border);
 
+        // Parts split from a wider color. Each one unset is the color it was split from, so a
+        // theme written before the split looks the same.
+        apply_color!(divider, fallback = self.border);
+        apply_color!(
+            input_fill,
+            fallback = if config.mode.is_dark() {
+                self.input.mix_oklab(transparent, 0.3)
+            } else {
+                self.background
+            }
+        );
+        apply_color!(frame_border, fallback = self.input);
+        apply_background_color!(waveform_header, fallback = tokens.sidebar);
+        apply_color!(
+            waveform_header_foreground,
+            fallback = self.table_head_foreground
+        );
+        apply_background_color!(tile, fallback = tokens.table_head);
+        apply_color!(star, fallback = self.warning);
+        apply_color!(similarity_bar, fallback = self.warning);
+
         apply_background_color!(knob, fallback = self.muted_foreground.opacity(0.2));
-        apply_background_color!(knob_value, fallback = tokens.slider_bar);
+        apply_background_color!(knob_value, fallback = tokens.primary);
         apply_color!(knob_foreground, fallback = self.foreground);
 
         apply_color!(similarity_low, fallback = self.danger);
@@ -1676,6 +1724,14 @@ impl Theme {
             overlay: color(self.overlay),
             window_border: color(self.window_border),
             frame: color(self.frame),
+            divider: color(self.divider),
+            input_fill: color(self.input_fill),
+            frame_border: color(self.frame_border),
+            waveform_header: color(self.waveform_header),
+            waveform_header_foreground: color(self.waveform_header_foreground),
+            tile: color(self.tile),
+            star: color(self.star),
+            similarity_bar: color(self.similarity_bar),
             blue: base_color(self.blue),
             blue_light: base_color(self.blue_light),
             cyan: base_color(self.cyan),
@@ -1930,6 +1986,74 @@ mod tests {
         assert_eq!(theme.window_radius, px(0.));
         theme.apply_config(&std::rc::Rc::new(config));
         assert_eq!(theme.window_radius, px(10.));
+    }
+
+    /// Each part split from a wider color is that color until a theme sets it, in a dark and
+    /// in a light theme, and is its own color once set.
+    #[test]
+    fn a_split_color_is_its_source_until_it_is_set() {
+        let apply = |mode: &str, colors: &str| {
+            let config: ThemeConfig = serde_json::from_str(&format!(
+                r##"{{"name":"T","mode":"{mode}","colors":{{{colors}}}}}"##
+            ))
+            .unwrap();
+            let mut theme = Theme::default();
+            theme.apply_config(&std::rc::Rc::new(config));
+            theme
+        };
+        let sources = r##""background":"#101112","border":"#202122","input.border":"#303132",
+            "sidebar.background":"#404142","table.head.background":"#505152",
+            "table.head.foreground":"#606162","warning.background":"#707172",
+            "primary.background":"#808182","slider.background":"#909192""##;
+
+        for mode in ["dark", "light"] {
+            let unset = apply(mode, sources);
+            assert_eq!(unset.divider, unset.border, "{mode}");
+            assert_eq!(unset.frame_border, unset.input, "{mode}");
+            assert_eq!(unset.waveform_header, unset.sidebar, "{mode}");
+            assert_eq!(
+                unset.waveform_header_foreground, unset.table_head_foreground,
+                "{mode}"
+            );
+            assert_eq!(unset.tile, unset.table_head, "{mode}");
+            assert_eq!(unset.star, unset.warning, "{mode}");
+            assert_eq!(unset.similarity_bar, unset.warning, "{mode}");
+            assert_eq!(unset.input_background(), unset.input_fill, "{mode}");
+            // A knob's lit arc is the accent, whatever the sliders are.
+            assert_eq!(unset.knob_value, unset.primary, "{mode}");
+            assert_ne!(unset.knob_value, unset.slider_bar, "{mode}");
+        }
+        // A field's fill: a faint copy of the outline in a dark theme, the page in a light one.
+        let dark = apply("dark", sources);
+        assert_eq!(
+            dark.input_fill,
+            dark.input.mix_oklab(gpui::transparent_black(), 0.3)
+        );
+        let light = apply("light", sources);
+        assert_eq!(light.input_fill, light.background);
+
+        let set = apply(
+            "dark",
+            &format!(
+                r##"{sources},"divider":"#FF0001","input.background":"#FF0002",
+                "frame.border":"#FF0003","waveform.header.background":"#FF0004",
+                "waveform.header.foreground":"#FF0005","tile.background":"#FF0006",
+                "star":"#FF0007","similarity.bar":"#FF0008""##
+            ),
+        );
+        let color = |hex: &str| try_parse_color(hex).unwrap();
+        assert_eq!(set.divider, color("#FF0001"));
+        assert_eq!(set.input_background(), color("#FF0002"));
+        assert_eq!(set.frame_border, color("#FF0003"));
+        assert_eq!(set.waveform_header, color("#FF0004"));
+        assert_eq!(set.waveform_header_foreground, color("#FF0005"));
+        assert_eq!(set.tile, color("#FF0006"));
+        assert_eq!(set.star, color("#FF0007"));
+        assert_eq!(set.similarity_bar, color("#FF0008"));
+        // The colors they were split from stay as the theme wrote them.
+        assert_eq!(set.border, color("#202122"));
+        assert_eq!(set.input, color("#303132"));
+        assert_eq!(set.warning, color("#707172"));
     }
 
     #[test]

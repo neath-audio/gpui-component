@@ -1433,7 +1433,7 @@ impl PopupMenu {
                 .my_1()
                 .mx_neg_1()
                 .border_b(px(1.))
-                .border_color(cx.theme().border)
+                .border_color(cx.theme().divider)
                 .disabled(true),
             PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
                 h_flex()

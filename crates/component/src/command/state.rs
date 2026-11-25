@@ -756,7 +756,7 @@ impl CommandState {
             Some(CommandRow::Separator) => div()
                 .w_full()
                 .py(px(4.))
-                .child(div().h(px(1.)).w_full().bg(cx.theme().border))
+                .child(div().h(px(1.)).w_full().bg(cx.theme().divider))
                 .into_any_element(),
             Some(CommandRow::Heading(heading)) => {
                 self.heading_row(heading.clone(), cx).into_any_element()
@@ -952,7 +952,7 @@ impl Render for CommandState {
                         .flex_none()
                         .px_3()
                         .border_b_1()
-                        .border_color(cx.theme().border)
+                        .border_color(cx.theme().divider)
                         .child(
                             Input::new(&self.query_input)
                                 .prefix(

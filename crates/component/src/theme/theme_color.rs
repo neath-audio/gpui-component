@@ -324,6 +324,25 @@ pub struct ThemeColor {
     /// The frame an app shell's cards sit on. Unset, it is the title bar color with the border
     /// color painted over it.
     pub frame: Hsla,
+    /// Divider lines between two areas and separators in menus and lists. Unset, it is the
+    /// border color.
+    pub divider: Hsla,
+    /// The fill of text fields and of the controls drawn like one. Unset, a dark theme takes a
+    /// faint copy of the input border color and a light theme the background color.
+    pub input_fill: Hsla,
+    /// Lines on the frame, such as the outline of controls placed on it. Unset, it is the input
+    /// border color.
+    pub frame_border: Hsla,
+    /// Waveform header background color. Unset, it is the sidebar color.
+    pub waveform_header: Hsla,
+    /// Waveform header text color. Unset, it is the table head text color.
+    pub waveform_header_foreground: Hsla,
+    /// Tile background color, for the tiles of an empty state. Unset, it is the table head color.
+    pub tile: Hsla,
+    /// Lit star and pin color. Unset, it is the warning color.
+    pub star: Hsla,
+    /// The bar that marks a similarity search. Unset, it is the warning color.
+    pub similarity_bar: Hsla,
 
     /// The base red color.
     pub red: Hsla,
@@ -376,7 +395,7 @@ pub struct ThemeColor {
     pub transport_border: Hsla,
     /// Knob track background color.
     pub knob: Hsla,
-    /// Knob value background color.
+    /// Knob value background color: the lit arc. Unset, it is the primary color.
     pub knob_value: Hsla,
     /// Knob pointer foreground color.
     pub knob_foreground: Hsla,
@@ -633,6 +652,14 @@ define_theme_tokens! {
     overlay,
     window_border,
     frame,
+    divider,
+    input_fill,
+    frame_border,
+    waveform_header,
+    waveform_header_foreground,
+    tile,
+    star,
+    similarity_bar,
     red,
     red_light,
     green,

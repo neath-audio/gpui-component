@@ -535,17 +535,13 @@ impl Theme {
         crate::text::install_text_view_defaults(&theme, cx);
     }
 
-    /// Get the input background color.
+    /// Get the input background color: the theme's `input.background`.
     ///
-    /// For dark, use a transparent color mixed with the input border: `cx.theme().input`,
-    /// otherwise use the `cx.theme().background` color.
+    /// A theme that leaves it unset gets, for dark, a transparent color mixed with the input
+    /// border (`cx.theme().input`), otherwise the `cx.theme().background` color.
     #[inline]
     pub fn input_background(&self) -> Hsla {
-        if self.is_dark() {
-            self.input.mix_oklab(self.transparent, 0.3)
-        } else {
-            self.background
-        }
+        self.input_fill
     }
 
     /// Whether the active theme explicitly enables glass.

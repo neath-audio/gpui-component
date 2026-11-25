@@ -274,7 +274,7 @@ impl TabBar {
                     div()
                         .w_full()
                         .h(inner_height)
-                        .bg(cx.theme().tokens.background)
+                        .bg(cx.theme().tokens.tab_active)
                         .rounded(inner_radius)
                         .shadow(raised_shadow()),
                 ),
@@ -2126,6 +2126,57 @@ mod tests {
         assert!(indicators[0].size.width > px(0.), "{indicators:?}");
         assert!(indicators[0].right() <= px(150.), "{indicators:?}");
         assert_eq!(cx.update(|window, cx| window.simulate_next_frame(cx)), 0);
+    }
+
+    /// A segmented bar of two tabs, the first chosen.
+    struct SegmentedBar;
+
+    impl Render for SegmentedBar {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            TabBar::new("segments")
+                .segmented()
+                .selected_index(0)
+                .child(Tab::new().label("First"))
+                .child(Tab::new().label("Second"))
+        }
+    }
+
+    /// The chosen segment is painted in the theme's active tab color, in the
+    /// frame that measures the tabs and once the indicator stands under it.
+    /// A theme whose background differs keeps its segment.
+    #[gpui::test]
+    fn the_chosen_segment_takes_the_active_tab_color(cx: &mut TestAppContext) {
+        cx.update(crate::theme::init);
+        cx.update(|cx| {
+            let config: crate::ThemeConfig = serde_json::from_str(
+                r##"{"name":"T","mode":"dark","colors":{
+                    "background":"#101010","tab.active.background":"#FF00FF"}}"##,
+            )
+            .unwrap();
+            crate::Theme::global_mut(cx).apply_config(&Rc::new(config));
+        });
+        let (_, cx) = cx.add_window_view(|_, _| SegmentedBar);
+        draw(cx);
+        for frame in ["first", "next"] {
+            let (chosen, background) = cx.update(|window, cx| {
+                let active: Background = cx.theme().tokens.tab_active.into();
+                let background: Background = cx.theme().tokens.background.into();
+                let quads = window.painted_quads();
+                (
+                    quads
+                        .iter()
+                        .filter(|quad| quad.background == active)
+                        .count(),
+                    quads
+                        .iter()
+                        .filter(|quad| quad.background == background)
+                        .count(),
+                )
+            });
+            assert_eq!(chosen, 1, "{frame} frame");
+            assert_eq!(background, 0, "{frame} frame");
+            next_frame(cx);
+        }
     }
 
     /// A bar squeezed to no width asks for no frames to place its indicator.

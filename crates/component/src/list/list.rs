@@ -731,7 +731,7 @@ where
                             },
                         })
                         .border_b_1()
-                        .border_color(cx.theme().border)
+                        .border_color(cx.theme().divider)
                         .child(
                             Input::new(&input)
                                 .with_size(self.options.size)

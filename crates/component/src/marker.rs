@@ -235,7 +235,7 @@ impl RenderOnce for Marker {
                             .min_w_0()
                             .h(px(1.))
                             .mr_1()
-                            .bg(tokens.colors.border)
+                            .bg(cx.theme().divider)
                             .refine_style(&separator_style),
                     )
                 },
@@ -254,7 +254,7 @@ impl RenderOnce for Marker {
                             .min_w_0()
                             .h(px(1.))
                             .ml_1()
-                            .bg(tokens.colors.border)
+                            .bg(cx.theme().divider)
                             .refine_style(&separator_style),
                     )
                 },
