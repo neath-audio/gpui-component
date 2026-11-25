@@ -1,10 +1,12 @@
 //! Color selection composed from the retained [`ColorPickerState`] model.
 //!
 //! The popup holds three views of one color: a spectrum plane with hue and alpha
-//! rails, a palette of swatches, and HSLA rails with numeric fields. Only the
-//! visible view is built, and only while the popup is open. Hex edits preview
-//! while typing and commit on Enter or Apply, direct adjustments commit live, and
-//! a palette selection commits and closes the popup.
+//! rails, a palette of swatches, and HSLA rails with click-to-edit numbers. Only
+//! the visible view is built, and only while the popup is open. Hex edits preview
+//! while typing and commit on Enter or on leaving the field (Escape drops them),
+//! direct adjustments commit live, a
+//! typed channel number commits on Enter or blur, and a palette selection commits
+//! and closes the popup.
 
 use std::sync::Arc;
 
@@ -23,13 +25,11 @@ use crate::{
     ActiveTheme as _, Colorize as _, Disableable, Icon, Selectable, Sizable, Size, StyleSized,
     StyledExt as _, ThemeStyled as _,
     actions::Cancel,
-    button::Button,
     h_flex,
     input::{Input, InputEvent, input_style},
     popover::Popover,
     select::Caret,
     tab::{Tab, TabBar},
-    tooltip::{ManagedTooltipExt as _, Tooltip},
     v_flex,
 };
 
@@ -82,7 +82,8 @@ pub enum ColorPickerMode {
     Spectrum,
     /// A grid of preset swatches.
     Palette,
-    /// A rail and a numeric field for each of hue, saturation, lightness and alpha.
+    /// A rail and a click-to-edit number for each of hue, saturation, lightness
+    /// and alpha.
     Hsla,
 }
 
@@ -126,6 +127,45 @@ fn hex_label(color: Hsla) -> String {
     }
 }
 
+/// The tier of the panel's controls: the mode bar, the hex field and the
+/// channel rows are 24px high, whatever size the trigger has.
+const PANEL_SIZE: Size = Size::Small;
+
+/// How far the mode bar's track steps from a popover it would vanish into.
+const TRACK_STEP_DARK: f32 = 0.04;
+const TRACK_STEP_LIGHT: f32 = 0.03;
+
+/// A color as the opaque 8-bit RGB it is stored as in hex.
+fn opaque_rgb(color: Hsla) -> [u8; 3] {
+    let rgba = Rgba::from(color);
+    [rgba.r, rgba.g, rgba.b].map(|channel| (channel.clamp(0., 1.) * 255.).round() as u8)
+}
+
+/// The mode bar's track on a popover.
+///
+/// A theme may give the segmented track the popover's own color, and the bar
+/// then has no visible frame. That track is drawn as the popover stepped toward
+/// the foreground instead. A track the theme set apart is the theme's to keep.
+fn track_on_popover(track: Hsla, popover: Hsla, foreground: Hsla, dark: bool) -> Hsla {
+    if opaque_rgb(track) != opaque_rgb(popover) {
+        return track;
+    }
+    let step = if dark {
+        TRACK_STEP_DARK
+    } else {
+        TRACK_STEP_LIGHT
+    };
+    let (from, to) = (Rgba::from(popover), Rgba::from(foreground));
+    let mix = |from: f32, to: f32| from + (to - from) * step;
+    Rgba {
+        r: mix(from.r, to.r),
+        g: mix(from.g, to.g),
+        b: mix(from.b, to.b),
+        a: from.a,
+    }
+    .into()
+}
+
 /// What the views remember of their own edits between frames.
 struct ColorMemory {
     /// The full-precision color the views last wrote to the model.
@@ -138,9 +178,9 @@ struct ColorMemory {
 /// An owner that stores colors as hex hands each change straight back through
 /// [`ColorPickerState::set_value`], reduced to eight bits per channel. Hue has no
 /// value at zero saturation or at black and white, so adopting that echo would
-/// snap the plane to red at its edges, and it would rewrite a numeric field while
-/// it is being typed in. While the model matches the last edit at hex precision,
-/// the views go on editing the exact color.
+/// snap the plane to red at its edges, and it would replace a typed channel
+/// number with the rounded one as soon as it is committed. While the model matches
+/// the last edit at hex precision, the views go on editing the exact color.
 #[derive(Clone)]
 pub(super) struct ColorEditor {
     state: Entity<ColorPickerState>,
@@ -223,6 +263,12 @@ impl ColorEditor {
 /// abandoned hex edit or hovered swatch does not outlive the popup.
 fn request_open(state: &Entity<ColorPickerState>, open: bool, window: &mut Window, cx: &mut App) {
     state.update(cx, |state, cx| {
+        if !open {
+            // A press outside closes the popup before the hex field loses
+            // focus: keep a color typed there, as leaving the field does.
+            // Escape has already put the committed color back (`drop_typed`).
+            state.keep_typed_hex(window, cx);
+        }
         state.set_open(open, cx);
         if !open {
             match state.value() {
@@ -241,6 +287,15 @@ fn request_open(state: &Entity<ColorPickerState>, open: bool, window: &mut Windo
 /// popover would close first and restore the old value over the typed one.
 fn keep_confirm<E: InteractiveElement>(element: E) -> E {
     element.on_action(|_: &Confirm, _, _| {})
+}
+
+/// Drops what was typed into the hex field when Escape is pressed there, then
+/// lets the key go on to close the popup.
+fn drop_typed<E: InteractiveElement>(element: E, state: Entity<ColorPickerState>) -> E {
+    element.on_action(move |_: &Cancel, window, cx| {
+        state.update(cx, |state, cx| state.drop_typed_hex(window, cx));
+        cx.propagate();
+    })
 }
 
 fn valid_hex(value: &str) -> bool {
@@ -363,14 +418,6 @@ impl ColorPicker {
         self
     }
 
-    /// The tier of the popup's controls. A pixel size describes only the trigger.
-    fn panel_size(&self) -> Size {
-        match self.size {
-            Size::Size(_) => Size::Medium,
-            size => size,
-        }
-    }
-
     fn accessible_name(&self) -> Option<SharedString> {
         self.accessibility_label
             .clone()
@@ -380,14 +427,13 @@ impl ColorPicker {
     fn render_panel(&self, editor: &ColorEditor, window: &mut Window, cx: &mut App) -> AnyElement {
         let mode = ColorPickerMode::from_tab(self.state.read(cx).active_tab());
         let color = editor.color(cx);
-        let size = self.panel_size();
         let disabled = self.disabled;
         let input = self.state.read(cx).hex_input().clone();
         let input_value = input.read(cx).value();
         let valid = valid_hex(&input_value);
         let tab_state = self.state.clone();
-        let apply_state = self.state.clone();
-        // Deliberately build just the visible view. The numeric editors exist only
+        let hex_state = self.state.clone();
+        // Deliberately build just the visible view. The channel numbers exist only
         // while the HSLA view is mounted.
         let content = match mode {
             ColorPickerMode::Spectrum => {
@@ -402,7 +448,7 @@ impl ColorPicker {
                 cx,
             ),
             ColorPickerMode::Hsla => {
-                channels::panel(self.id.clone(), editor.clone(), size, disabled, window, cx)
+                channels::panel(self.id.clone(), editor.clone(), disabled, window, cx)
             }
         };
 
@@ -419,7 +465,21 @@ impl ColorPicker {
             .child(
                 TabBar::new("mode")
                     .segmented()
-                    .with_size(size)
+                    .with_size(PANEL_SIZE)
+                    // Only a popover is known to lie under the bar. An inline
+                    // panel sits on a surface of the host's choosing.
+                    .when(!self.inline, |this| {
+                        let theme = cx.theme();
+                        let track = theme.tokens.tab_bar_segmented.color;
+                        let shown = track_on_popover(
+                            track,
+                            theme.popover,
+                            theme.foreground,
+                            theme.is_dark(),
+                        );
+                        // A track the rule leaves alone stays the bar's own token.
+                        this.when(shown != track, |this| this.bg(shown))
+                    })
                     .selected_index(mode as usize)
                     .on_click(move |ix: &usize, _, cx| {
                         tab_state.update(cx, |state, cx| state.set_active_tab(*ix, cx));
@@ -451,37 +511,29 @@ impl ColorPicker {
                     .gap_2()
                     .child(
                         div()
-                            .map(|this| match size {
-                                Size::XSmall => this.size_4(),
-                                Size::Small => this.size_5(),
-                                Size::Large => this.size_8(),
-                                _ => this.size_6(),
-                            })
+                            .size_5()
                             .flex_none()
                             .child(color_preview(color, window, cx)),
                     )
                     .child(
-                        keep_confirm(div().flex_1().min_w_0()).child(
+                        drop_typed(
+                            keep_confirm(
+                                div()
+                                    .debug_selector(|| "color-picker-hex".into())
+                                    .flex_1()
+                                    .min_w_0(),
+                            ),
+                            hex_state,
+                        )
+                        .child(
                             Input::new(&input)
-                                .with_size(size)
+                                .with_size(PANEL_SIZE)
                                 .aria_label(t!("ColorPicker.Hex"))
                                 .disabled(disabled)
                                 .when(!input_value.is_empty() && !valid, |this| {
                                     this.border_color(cx.theme().danger)
                                 }),
                         ),
-                    )
-                    .child(
-                        Button::new((self.id.clone(), "apply"))
-                            .with_size(size)
-                            .label(t!("ColorPicker.Apply"))
-                            .disabled(disabled || !valid)
-                            .on_click(move |_, window, cx| {
-                                apply_state.update(cx, |state, cx| {
-                                    let value = state.hex_input().read(cx).value();
-                                    state.commit_hex(value.as_str(), window, cx);
-                                });
-                            }),
                     ),
             )
             .into_any_element()
@@ -572,13 +624,6 @@ impl RenderOnce for ColorPicker {
         }
 
         let state = self.state.read(cx);
-        let display_title: SharedString = if let Some(value) = state.value() {
-            hex_label(value)
-        } else {
-            "".to_string()
-        }
-        .into();
-
         let open = state.is_open();
         let value = state.value();
         let focus_handle = self.state.focus_handle(cx);
@@ -603,10 +648,7 @@ impl RenderOnce for ColorPicker {
                 Popover::new("popover")
                     .open(open)
                     .anchor(self.anchor)
-                    .map(|this| match self.panel_size() {
-                        Size::Large => this.w_80(),
-                        _ => this.w(rems(18.5)),
-                    })
+                    .w(rems(18.5))
                     .on_open_change(move |open: &bool, window, cx| {
                         if !(disabled && *open) {
                             request_open(&popover_state, *open, window, cx);
@@ -620,11 +662,6 @@ impl RenderOnce for ColorPicker {
                         size: self.size,
                         label: self.label.clone(),
                         value,
-                        tooltip: if display_title.is_empty() || self.field {
-                            None
-                        } else {
-                            Some(display_title.clone())
-                        },
                         icon: self.icon.clone(),
                         selected: false,
                         field: self.field,
@@ -735,7 +772,6 @@ struct ColorPickerButton {
     value: Option<Hsla>,
     size: Size,
     label: Option<SharedString>,
-    tooltip: Option<SharedString>,
     field: bool,
     focused: bool,
     disabled: bool,
@@ -846,13 +882,6 @@ impl RenderOnce for ColorPickerButton {
                             this.bg(value)
                                 .border_color(value.darken(0.3))
                                 .when(self.selected, |this| this.border_2())
-                        })
-                        .when_some(self.tooltip, |this, tooltip| {
-                            this.managed_tooltip(move |window, cx| {
-                                Tooltip::new(tooltip.clone())
-                                    .overlay_anchored()
-                                    .build(window, cx)
-                            })
                         }),
                 )
             })

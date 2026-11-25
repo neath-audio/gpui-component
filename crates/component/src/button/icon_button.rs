@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Corners, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Refineable as _, RenderOnce, SharedString, StatefulInteractiveElement,
+    ParentElement, Pixels, Refineable as _, RenderOnce, SharedString, StatefulInteractiveElement,
     StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use gpui_base::{Button as BaseButton, Toggle as BaseToggle};
@@ -108,6 +108,7 @@ impl IconChrome {
         let fill_corners = self.fill_corners;
         let instance_style = self.instance_style.clone();
         let own_corners = instance_style.corner_radii.clone();
+        let corner = super::scaled_corner(4., cx.theme().radius);
 
         this.cursor_default()
             .flex()
@@ -124,13 +125,12 @@ impl IconChrome {
             .text_ui_sm(cx)
             .map(|this| {
                 if filled {
-                    let r = px(4.);
                     this.bg(base)
                         .text_color(on_fill)
-                        .when(fill_corners.top_left, |d| d.rounded_tl(r))
-                        .when(fill_corners.top_right, |d| d.rounded_tr(r))
-                        .when(fill_corners.bottom_right, |d| d.rounded_br(r))
-                        .when(fill_corners.bottom_left, |d| d.rounded_bl(r))
+                        .when(fill_corners.top_left, |d| d.rounded_tl(corner))
+                        .when(fill_corners.top_right, |d| d.rounded_tr(corner))
+                        .when(fill_corners.bottom_right, |d| d.rounded_br(corner))
+                        .when(fill_corners.bottom_left, |d| d.rounded_bl(corner))
                 } else {
                     this.text_color(base)
                 }
@@ -142,7 +142,12 @@ impl IconChrome {
                         .active(move |s| s.bg(pressed_fill))
                 } else {
                     this.hover(move |s| s.text_color(hover)).active(move |s| {
-                        pressed_flash_style(s.text_color(hover), pressed_flash, &own_corners)
+                        pressed_flash_style(
+                            s.text_color(hover),
+                            pressed_flash,
+                            corner,
+                            &own_corners,
+                        )
                     })
                 }
             })
@@ -163,14 +168,15 @@ impl IconChrome {
     }
 }
 
-/// The flash under a pressed, unfilled button: rounded by 4, unless the button sets corners of
-/// its own (a round button, say), which it then keeps while pressed.
+/// The flash under a pressed, unfilled button: rounded by `corner`, unless the button sets
+/// corners of its own (a round button, say), which it then keeps while pressed.
 fn pressed_flash_style(
     style: StyleRefinement,
     flash: Hsla,
+    corner: Pixels,
     own_corners: &gpui::CornersRefinement<gpui::AbsoluteLength>,
 ) -> StyleRefinement {
-    let mut style = style.bg(flash).rounded(px(4.));
+    let mut style = style.bg(flash).rounded(corner);
     style.corner_radii.refine(own_corners);
     style
 }
@@ -654,13 +660,24 @@ mod tests {
             ]
         };
 
-        // A plain icon button: the flash is rounded by 4.
-        let plain = pressed_flash_style(StyleRefinement::default(), flash, &Default::default());
+        // A plain icon button at the default radius: the flash is rounded by 4.
+        let corner = super::super::scaled_corner(4., px(6.));
+        let plain = pressed_flash_style(
+            StyleRefinement::default(),
+            flash,
+            corner,
+            &Default::default(),
+        );
         assert_eq!(radii(&plain), [Some(px(4.).into()); 4]);
 
         // A round one stays round while pressed.
         let round = StyleRefinement::default().rounded_full();
-        let pressed = pressed_flash_style(StyleRefinement::default(), flash, &round.corner_radii);
+        let pressed = pressed_flash_style(
+            StyleRefinement::default(),
+            flash,
+            corner,
+            &round.corner_radii,
+        );
         assert_eq!(radii(&pressed), radii(&round));
         assert_ne!(radii(&pressed), radii(&plain));
     }

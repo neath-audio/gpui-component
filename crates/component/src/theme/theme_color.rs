@@ -321,6 +321,9 @@ pub struct ThemeColor {
     ///
     /// This is only works on Linux, other platforms we can't change the window border color.
     pub window_border: Hsla,
+    /// The frame an app shell's cards sit on. Unset, it is the title bar color with the border
+    /// color painted over it.
+    pub frame: Hsla,
 
     /// The base red color.
     pub red: Hsla,
@@ -629,6 +632,7 @@ define_theme_tokens! {
     warning_foreground,
     overlay,
     window_border,
+    frame,
     red,
     red_light,
     green,

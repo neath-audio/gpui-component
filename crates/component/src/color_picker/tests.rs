@@ -1,9 +1,15 @@
+use std::time::Duration;
+
 use gpui::{
-    AppContext as _, Context, MouseButton, Render, TestAppContext, VisualTestContext, div, hsla,
-    point, px, size,
+    AppContext as _, Background, Context, MouseButton, Render, TestAppContext, VisualTestContext,
+    div, hsla, point, px, size,
 };
 
 use super::*;
+use crate::{
+    Root, Theme,
+    material::{clear_painted_materials, take_painted_materials},
+};
 
 struct Probe {
     state: Entity<ColorPickerState>,
@@ -31,15 +37,13 @@ impl Render for Probe {
     }
 }
 
-fn setup(
-    cx: &mut TestAppContext,
-    initial: impl Into<Hsla>,
-    configure: impl FnOnce(&mut Probe),
-) -> (Entity<Probe>, &mut VisualTestContext) {
-    cx.update(crate::init);
-    let initial = initial.into();
-    let (view, visual) = cx.add_window_view(move |window, cx| {
-        window.activate_window();
+impl Probe {
+    fn new(
+        initial: Hsla,
+        configure: impl FnOnce(&mut Probe),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(initial));
         let events = cx.subscribe_in(
             &state,
@@ -66,6 +70,19 @@ fn setup(
         };
         configure(&mut probe);
         probe
+    }
+}
+
+fn setup(
+    cx: &mut TestAppContext,
+    initial: impl Into<Hsla>,
+    configure: impl FnOnce(&mut Probe),
+) -> (Entity<Probe>, &mut VisualTestContext) {
+    cx.update(crate::init);
+    let initial = initial.into();
+    let (view, visual) = cx.add_window_view(move |window, cx| {
+        window.activate_window();
+        Probe::new(initial, configure, window, cx)
     });
     visual.simulate_resize(size(px(700.), px(600.)));
     draw(visual);
@@ -221,6 +238,342 @@ fn a_pixel_sized_trigger_opens_the_full_panel(cx: &mut TestAppContext) {
     assert!(visual.debug_bounds("color-picker-spectrum").is_some());
 }
 
+struct SizedHarness {
+    state: Entity<ColorPickerState>,
+    size: Size,
+    inline: bool,
+}
+
+impl Render for SizedHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(320.)).child(
+            ColorPicker::new(&self.state)
+                .with_size(self.size)
+                .inline(self.inline),
+        )
+    }
+}
+
+/// The heights of the mode bar and the hex field, and the panel's width. No
+/// button stands beside the field: Enter or leaving it commits a typed color.
+fn panel_metrics(visual: &mut VisualTestContext) -> [Pixels; 3] {
+    let panel = visual.debug_bounds("color-picker-panel").unwrap();
+    let content = visual.debug_bounds("color-picker-spectrum").unwrap();
+    let hex = visual.debug_bounds("color-picker-hex").unwrap();
+    assert!(visual.debug_bounds("color-picker-apply").is_none());
+    // The bar heads the panel, and the panel's 12px gap parts it from the view.
+    let bar = content.top() - panel.top() - px(12.);
+    [bar, hex.size.height, panel.size.width]
+}
+
+/// The panel is one tier of small controls. The trigger's size, a pixel size
+/// among them, describes the trigger alone.
+#[gpui::test]
+fn the_panel_controls_are_24px_high_whatever_the_trigger_size(cx: &mut TestAppContext) {
+    cx.update(crate::init);
+    let (view, visual) = cx.add_window_view(|window, cx| {
+        window.activate_window();
+        SizedHarness {
+            state: cx
+                .new(|cx| ColorPickerState::new(window, cx).default_value(hsla(0.2, 0.5, 0.5, 1.))),
+            size: Size::Medium,
+            inline: false,
+        }
+    });
+    visual.simulate_resize(size(px(700.), px(600.)));
+    draw(visual);
+    open_popup(visual);
+    // 18.5rem less the popover's 12px padding and 1px border on each side.
+    let popup = [px(24.), px(24.), px(270.)];
+    for size in [
+        Size::XSmall,
+        Size::Small,
+        Size::Medium,
+        Size::Large,
+        Size::Size(px(36.)),
+    ] {
+        view.update(visual, |view, cx| {
+            view.size = size;
+            cx.notify();
+        });
+        draw(visual);
+        assert!(visual.update(|_, cx| view.read(cx).state.read(cx).is_open()));
+        assert_eq!(panel_metrics(visual), popup, "a {size:?} trigger");
+    }
+    view.update(visual, |view, cx| {
+        view.inline = true;
+        cx.notify();
+    });
+    draw(visual);
+    assert_eq!(
+        panel_metrics(visual),
+        [px(24.), px(24.), px(320.)],
+        "an inline panel"
+    );
+}
+
+/// A probe under a [`Root`], which owns the window's tooltip layer.
+fn setup_in_root(
+    cx: &mut TestAppContext,
+    initial: impl Into<Hsla>,
+    configure: impl FnOnce(&mut Probe) + 'static,
+) -> (Entity<Probe>, VisualTestContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        // These tests cover what is shown, not intermediate fade frames.
+        cx.set_reduce_motion(true);
+    });
+    let initial = initial.into();
+    let (window, view) = cx.update(|cx| {
+        let mut probe = None;
+        let window = cx
+            .open_window(Default::default(), |window, cx| {
+                window.activate_window();
+                let view = cx.new(|cx| Probe::new(initial, configure, window, cx));
+                probe = Some(view.clone());
+                cx.new(|cx| Root::new(view, window, cx))
+            })
+            .unwrap();
+        (window, probe.unwrap())
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    visual.simulate_resize(size(px(700.), px(600.)));
+    draw(&mut visual);
+    (view, visual)
+}
+
+/// Brings the pointer in from empty space, lets a tooltip's show delay run out,
+/// then counts the tooltips in the scene.
+fn tooltips_after_hovering(visual: &mut VisualTestContext, position: gpui::Point<Pixels>) -> usize {
+    visual.simulate_mouse_move(point(px(690.), px(590.)), None, Default::default());
+    draw(visual);
+    visual.simulate_mouse_move(position, None, Default::default());
+    visual.executor().advance_clock(Duration::from_secs(1));
+    visual.run_until_parked();
+    clear_painted_materials();
+    visual.update(|window, cx| {
+        let _ = window.draw(cx);
+    });
+    take_painted_materials()
+        .into_iter()
+        .filter(|material| material.id.to_string().starts_with("tooltip-material"))
+        .count()
+}
+
+/// The trigger shows its color and says nothing more of it on hover. A swatch in
+/// the palette still names itself.
+#[gpui::test]
+fn the_trigger_has_no_tooltip_and_a_palette_swatch_keeps_its_name(cx: &mut TestAppContext) {
+    let swatch = hsla(0.1, 0.8, 0.5, 1.);
+    let (view, mut visual) = setup_in_root(cx, gpui::rgb(0x336699), move |probe| {
+        probe.inline = false;
+        probe.mode = ColorPickerMode::Palette;
+        probe.swatches = Some(vec![ColorSwatch::new("One", swatch)]);
+    });
+    let visual = &mut visual;
+    // The trigger spans its container, and its swatch is the square at its left.
+    let trigger = visual.debug_bounds("color-picker-trigger").unwrap();
+    let swatch_of_trigger = point(trigger.left() + px(8.), trigger.center().y);
+    assert_eq!(
+        tooltips_after_hovering(visual, swatch_of_trigger),
+        0,
+        "hovering the trigger must not show the color's hex"
+    );
+    open_popup(visual);
+    assert!(visual.update(|_, cx| view.read(cx).state.read(cx).is_open()));
+    let bounds = visual.debug_bounds(swatch_selector(swatch)).unwrap();
+    assert_eq!(
+        tooltips_after_hovering(visual, bounds.center()),
+        1,
+        "a palette swatch shows its name"
+    );
+    assert_eq!(
+        tooltips_after_hovering(visual, swatch_of_trigger),
+        0,
+        "nor does the trigger of an open picker show one"
+    );
+}
+
+fn paints(visual: &mut VisualTestContext, color: Hsla) -> bool {
+    let fill = Background::from(color);
+    visual.update(|window, _| {
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.background == fill)
+    })
+}
+
+/// Gives the theme a segmented track of the popover's own color, as several
+/// themes have, and returns the two colors the bar chooses between.
+fn merge_track_into_popover(visual: &mut VisualTestContext) -> (Hsla, Hsla) {
+    visual.update(|window, cx| {
+        let theme = Theme::global_mut(cx);
+        let popover = theme.popover;
+        theme.colors.tab_bar_segmented = popover;
+        theme.tokens.tab_bar_segmented = popover.into();
+        let stepped = track_on_popover(popover, popover, theme.foreground, theme.is_dark());
+        window.refresh();
+        (popover, stepped)
+    })
+}
+
+#[gpui::test]
+fn the_mode_bar_track_steps_off_a_popover_of_its_own_color(cx: &mut TestAppContext) {
+    let (_, visual) = setup(cx, gpui::rgb(0x336699), |probe| probe.inline = false);
+    // A color no theme surface uses, so only the track can paint it.
+    let own: Hsla = gpui::rgb(0x7a135e).into();
+    visual.update(|window, cx| {
+        let theme = Theme::global_mut(cx);
+        theme.colors.tab_bar_segmented = own;
+        theme.tokens.tab_bar_segmented = own.into();
+        window.refresh();
+    });
+    open_popup(visual);
+    assert!(
+        paints(visual, own),
+        "a track the theme set apart from the popover is the theme's to keep"
+    );
+
+    let (popover, stepped) = merge_track_into_popover(visual);
+    assert_ne!(opaque_rgb(stepped), opaque_rgb(popover));
+    draw(visual);
+    assert!(!paints(visual, own));
+    assert!(
+        paints(visual, stepped),
+        "a track of the popover's color is drawn a step toward the foreground"
+    );
+}
+
+/// An inline panel lies on a surface the picker knows nothing of, so its track
+/// stays the theme's.
+#[gpui::test]
+fn the_mode_bar_track_of_an_inline_panel_is_the_theme_s(cx: &mut TestAppContext) {
+    let (_, visual) = setup(cx, gpui::rgb(0x336699), |_| {});
+    let (_, stepped) = merge_track_into_popover(visual);
+    draw(visual);
+    assert!(visual.debug_bounds("color-picker-panel").is_some());
+    assert!(!paints(visual, stepped));
+}
+
+#[test]
+fn the_mode_track_steps_only_off_a_popover_of_its_own_color() {
+    let rgb = |hex: u32| -> Hsla { gpui::rgb(hex).into() };
+
+    // The same color: 3% of the way to the foreground in a light theme, 4% in a
+    // dark one.
+    let (white, ink) = (rgb(0xffffff), rgb(0x0a0a0a));
+    assert_eq!(
+        opaque_rgb(track_on_popover(white, white, ink, false)),
+        [0xf8, 0xf8, 0xf8]
+    );
+    assert_eq!(
+        opaque_rgb(track_on_popover(white, white, ink, true)),
+        [0xf5, 0xf5, 0xf5]
+    );
+    let (night, paper) = (rgb(0x1e1f22), rgb(0xdfe1e5));
+    assert_eq!(
+        opaque_rgb(track_on_popover(night, night, paper, true)),
+        [38, 39, 42]
+    );
+    assert_eq!(
+        opaque_rgb(track_on_popover(night, night, paper, false)),
+        [36, 37, 40]
+    );
+
+    // "The same" is the same opaque hex: neither float noise from another color
+    // model nor a translucent track makes the track visible.
+    let noisy = hsla(night.h + 1e-5, night.s, night.l + 1e-5, 1.);
+    assert_ne!(noisy, night);
+    assert_eq!(
+        opaque_rgb(track_on_popover(noisy, night, paper, true)),
+        [38, 39, 42]
+    );
+    assert_eq!(
+        opaque_rgb(track_on_popover(night.opacity(0.5), night, paper, true)),
+        [38, 39, 42]
+    );
+    let glass = night.opacity(0.8);
+    assert_eq!(
+        track_on_popover(glass, glass, paper, true).a,
+        0.8,
+        "a translucent popover keeps its alpha in the step"
+    );
+
+    // A different color is returned as it is, in both modes, however close.
+    for track in [rgb(0x1f1f22), rgb(0x171717), rgb(0xf5f5f5), paper] {
+        for dark in [true, false] {
+            assert_eq!(track_on_popover(track, night, paper, dark), track);
+        }
+    }
+}
+
+fn is_open(view: &Entity<Probe>, visual: &mut VisualTestContext) -> bool {
+    visual.update(|_, cx| view.read(cx).state.read(cx).is_open())
+}
+
+/// A popup picker with a color typed into its hex field, not yet committed.
+fn popup_with_typed_hex(cx: &mut TestAppContext) -> (Entity<Probe>, &mut VisualTestContext, Hsla) {
+    let initial: Hsla = gpui::rgb(0x336699).into();
+    let (view, visual) = setup(cx, initial, |probe| probe.inline = false);
+    open_popup(visual);
+    assert!(is_open(&view, visual));
+    focus_hex(&view, visual);
+    visual.simulate_input("#FF0000");
+    draw(visual);
+    assert_eq!(model(&view, visual).0, Some(initial));
+    (view, visual, initial)
+}
+
+#[gpui::test]
+fn a_typed_color_is_kept_on_leaving_the_field_and_the_popup_stays_open(cx: &mut TestAppContext) {
+    let (view, visual, _) = popup_with_typed_hex(cx);
+    // Focus moves on inside the popup, as a click on another control does.
+    visual.update(|window, cx| view.read(cx).state.focus_handle(cx).focus(window, cx));
+    draw(visual);
+    assert_eq!(model(&view, visual).0, Some(gpui::rgb(0xFF0000).into()));
+    visual.update(|_, cx| assert_eq!(view.read(cx).changes.len(), 1));
+    assert!(is_open(&view, visual));
+}
+
+#[gpui::test]
+fn a_typed_color_is_kept_when_a_press_outside_closes_the_popup(cx: &mut TestAppContext) {
+    let (view, visual, _) = popup_with_typed_hex(cx);
+    visual.simulate_click(gpui::point(px(690.), px(590.)), Default::default());
+    draw(visual);
+    assert!(!is_open(&view, visual));
+    assert_eq!(model(&view, visual).0, Some(gpui::rgb(0xFF0000).into()));
+    visual.update(|_, cx| assert_eq!(view.read(cx).changes.len(), 1));
+}
+
+#[gpui::test]
+fn escape_drops_a_typed_color_and_closes_the_popup(cx: &mut TestAppContext) {
+    let (view, visual, initial) = popup_with_typed_hex(cx);
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(!is_open(&view, visual));
+    assert_eq!(model(&view, visual).0, Some(initial));
+    visual.update(|_, cx| assert!(view.read(cx).changes.is_empty()));
+}
+
+#[gpui::test]
+fn text_that_is_not_a_color_is_put_back_on_leaving_the_field(cx: &mut TestAppContext) {
+    let initial: Hsla = gpui::rgb(0x336699).into();
+    let (view, visual) = setup(cx, initial, |probe| probe.inline = false);
+    open_popup(visual);
+    focus_hex(&view, visual);
+    visual.simulate_input("#12");
+    // Focus moves on inside the popup, as a click on another control does.
+    visual.update(|window, cx| view.read(cx).state.focus_handle(cx).focus(window, cx));
+    draw(visual);
+    assert_eq!(model(&view, visual).0, Some(initial));
+    visual.update(|_, cx| {
+        assert!(view.read(cx).changes.is_empty());
+        let state = view.read(cx).state.read(cx);
+        assert_eq!(state.hex_input().read(cx).value().as_ref(), "#336699");
+    });
+}
+
 #[gpui::test]
 fn hex_preview_does_not_commit_until_enter_and_bad_input_cannot_commit(cx: &mut TestAppContext) {
     let initial: Hsla = gpui::rgb(0x336699).into();
@@ -294,6 +647,60 @@ fn slider_keyboard_and_disabled_state_are_effective(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("right end");
     draw(visual);
     visual.update(|_, cx| assert!(view.read(cx).changes.is_empty()));
+}
+
+/// In the popup, a channel's number is text that a click turns into an editor.
+/// Enter and Escape end the edit and are not the popup's to act on.
+#[gpui::test]
+fn a_channel_number_edits_in_place_and_the_popup_stays_open(cx: &mut TestAppContext) {
+    let initial = hsla(0.25, 0.5, 0.5, 1.);
+    let (view, visual) = setup(cx, initial, |probe| {
+        probe.inline = false;
+        probe.mode = ColorPickerMode::Hsla;
+    });
+    open_popup(visual);
+    let type_saturation = |visual: &mut VisualTestContext, text: &str| {
+        let number = visual
+            .debug_bounds("color-picker-channel-value-1")
+            .expect("the HSLA view is open");
+        visual.simulate_click(number.center(), Default::default());
+        draw(visual);
+        visual.simulate_input(text);
+        draw(visual);
+    };
+    let is_open = |visual: &mut VisualTestContext| {
+        visual.update(|_, cx| view.read(cx).state.read(cx).is_open())
+    };
+    let changes =
+        |visual: &mut VisualTestContext| visual.update(|_, cx| view.read(cx).changes.len());
+
+    type_saturation(visual, "80");
+    assert_eq!(model(&view, visual), (Some(initial), Some(initial)));
+    visual.simulate_keystrokes("enter");
+    draw(visual);
+    let committed = hsla(0.25, 0.8, 0.5, 1.);
+    assert_eq!(model(&view, visual), (Some(committed), Some(committed)));
+    assert_eq!(changes(visual), 1);
+    assert!(is_open(visual), "Enter commits the number, not the popup");
+
+    // A draft outside the channel's range goes back to the model's value.
+    type_saturation(visual, "180");
+    visual.simulate_keystrokes("enter");
+    draw(visual);
+    assert_eq!(model(&view, visual), (Some(committed), Some(committed)));
+    assert_eq!(changes(visual), 1);
+    assert!(is_open(visual));
+
+    type_saturation(visual, "20");
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert_eq!(model(&view, visual), (Some(committed), Some(committed)));
+    assert_eq!(changes(visual), 1);
+    assert!(is_open(visual), "Escape drops the draft, not the popup");
+
+    visual.simulate_keystrokes("escape");
+    draw(visual);
+    assert!(!is_open(visual), "with no edit under way, Escape closes it");
 }
 
 #[gpui::test]

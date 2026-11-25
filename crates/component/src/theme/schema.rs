@@ -676,6 +676,10 @@ pub struct ThemeConfigColors {
     /// This is only works on Linux, other platforms we can't change the window border color.
     #[serde(rename = "window.border")]
     pub window_border: Option<SharedString>,
+    /// The frame an app shell's cards sit on. Unset, it is the title bar color with the border
+    /// color painted over it.
+    #[serde(rename = "frame.background")]
+    pub frame: Option<SharedString>,
 
     /// Base blue color.
     #[serde(rename = "base.blue")]
@@ -1255,6 +1259,7 @@ impl ThemeColor {
         apply_color!(status_bar_border, fallback = self.title_bar_border);
         apply_background_color!(overlay);
         apply_color!(window_border, fallback = self.border);
+        apply_color!(frame, fallback = self.title_bar.blend(self.border));
 
         // TODO: Apply default fallback colors to highlight.
 
@@ -1670,6 +1675,7 @@ impl Theme {
             warning_foreground: color(self.warning_foreground),
             overlay: color(self.overlay),
             window_border: color(self.window_border),
+            frame: color(self.frame),
             blue: base_color(self.blue),
             blue_light: base_color(self.blue_light),
             cyan: base_color(self.cyan),
@@ -1924,6 +1930,36 @@ mod tests {
         assert_eq!(theme.window_radius, px(0.));
         theme.apply_config(&std::rc::Rc::new(config));
         assert_eq!(theme.window_radius, px(10.));
+    }
+
+    #[test]
+    fn the_frame_is_its_own_color_or_the_title_bar_under_the_border() {
+        let apply = |colors: &str| {
+            let config: ThemeConfig = serde_json::from_str(&format!(
+                r##"{{"name":"T","mode":"dark","colors":{{{colors}}}}}"##
+            ))
+            .unwrap();
+            let mut theme = Theme::default();
+            theme.apply_config(&std::rc::Rc::new(config));
+            theme
+        };
+
+        // Unset: the title bar with the border painted over it, so an opaque border covers it.
+        let opaque = apply(r##""title_bar.background":"#202020","border":"#2A2A2A""##);
+        assert_eq!(opaque.frame, try_parse_color("#2A2A2A").unwrap());
+        let see_through = apply(r##""title_bar.background":"#000000","border":"#FFFFFF80""##);
+        assert_eq!(
+            see_through.frame,
+            see_through.title_bar.blend(see_through.border)
+        );
+        assert_ne!(see_through.frame, see_through.title_bar);
+
+        // Set: exactly that color, whatever the border.
+        let set = apply(
+            r##""title_bar.background":"#202020","border":"#2A2A2A","frame.background":"#FF00FF""##,
+        );
+        assert_eq!(set.frame, try_parse_color("#FF00FF").unwrap());
+        assert_eq!(set.border, try_parse_color("#2A2A2A").unwrap());
     }
 
     #[test]

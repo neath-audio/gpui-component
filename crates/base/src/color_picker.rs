@@ -181,6 +181,9 @@ pub struct ColorPickerState {
     open: bool,
     active_tab: usize,
     hex_input: Entity<InputState>,
+    /// The hex field holds text the user typed and has not committed. Only
+    /// typing sets it: the model's own writes to the field emit no change.
+    hex_typed: bool,
     sliders: HslaSliders,
     /// A builder-supplied value cannot reach the sliders without a `Window`,
     /// so the first render flushes it through [`Self::sync_pending_value`].
@@ -200,6 +203,7 @@ impl ColorPickerState {
             window,
             |this, input, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
+                    this.hex_typed = true;
                     let value = input.read(cx).value();
                     if this.preview_hex(value.as_str(), window, cx) {
                         let color = this.preview.expect("valid hex leaves a preview");
@@ -210,6 +214,9 @@ impl ColorPickerState {
                     let value = input.read(cx).value();
                     this.commit_hex(value.as_str(), window, cx);
                 }
+                // Leaving the field keeps a color typed into it, as Enter
+                // does, and puts back the committed one over anything else.
+                InputEvent::Blur => this.keep_typed_hex(window, cx),
                 _ => {}
             },
         )];
@@ -237,6 +244,7 @@ impl ColorPickerState {
             open: false,
             active_tab: 0,
             hex_input,
+            hex_typed: false,
             sliders,
             needs_slider_sync: false,
             _subscriptions: subscriptions,
@@ -342,6 +350,29 @@ impl ColorPickerState {
         Some(value)
     }
 
+    /// Settles text typed into the hex field, as leaving the field does: a
+    /// color other than the committed one is committed without changing the
+    /// open state, and anything else gives way to the committed color. Does
+    /// nothing unless the user typed there since the field was last written.
+    pub fn keep_typed_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.hex_typed {
+            return;
+        }
+        let typed = self.hex_input.read(cx).value();
+        match parse_hex(typed.as_str()) {
+            Some(color) if Some(color) != self.value => self.update_color(color, window, cx),
+            _ => self.drop_typed_hex(window, cx),
+        }
+    }
+
+    /// Drops text typed into the hex field, restoring the committed color, as
+    /// Escape does.
+    pub fn drop_typed_hex(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview = self.value;
+        self.write_hex_input(self.value, window, cx);
+        cx.notify();
+    }
+
     /// Commits a color and closes the picker, as a palette selection does.
     pub fn select_color(&mut self, value: Hsla, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
@@ -429,6 +460,7 @@ impl ColorPickerState {
     /// so nothing feeds back, and the next typed edit still previews.
     fn write_hex_input(&mut self, value: Option<Hsla>, window: &mut Window, cx: &mut App) {
         let text = value.map(hex_string).unwrap_or_default();
+        self.hex_typed = false;
         self.hex_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
     }
