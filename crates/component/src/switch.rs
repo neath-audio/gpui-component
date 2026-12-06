@@ -246,93 +246,93 @@ impl RenderOnce for Switch {
             .text_size(self.size.control_text_size(cx))
             .refine_style(&self.style)
             .child(
-            BaseSwitch::new(self.id.clone())
-                .checked(checked)
-                .disabled(self.disabled)
-                .styles(|styles| {
-                    styles.disabled(|style| {
-                        style.text_color(disabled_label_color).cursor_not_allowed()
+                BaseSwitch::new(self.id.clone())
+                    .checked(checked)
+                    .disabled(self.disabled)
+                    .styles(|styles| {
+                        styles.disabled(|style| {
+                            style.text_color(disabled_label_color).cursor_not_allowed()
+                        })
                     })
-                })
-                .when_some(accessibility_label, |this, label| {
-                    this.accessibility_label(label)
-                })
-                .when_some(on_click, |this, on_click| {
-                    this.on_change(move |next, _, window, cx| on_click(&next, window, cx))
-                })
-                .tab_stop(self.tab_stop)
-                .tab_index(self.tab_index)
-                .track_focus(&focus_handle)
-                // A pointer press does not move focus, as with Button,
-                // Checkbox and Radio: the focus ring is for the keyboard.
-                .on_mouse_down(MouseButton::Left, |_, window, _| {
-                    window.prevent_default();
-                })
-                .h_flex()
-                .gap_2()
-                .items_start()
-                // `label_side` is logical: Right means after the track, which
-                // is its left in a right-to-left layout.
-                .when(self.label_side.is_left() != rtl, |this| {
-                    this.flex_row_reverse()
-                })
-                .child(
-                    // Switch Bar
-                    SwitchTrack::new((self.id.clone(), "track"))
-                        .checked(checked)
-                        .disabled(self.disabled)
-                        .when(cfg!(test), |this| {
-                            this.debug_selector(|| "switch-bar".into())
-                        })
-                        .w(bg_width)
-                        .h(bg_height)
-                        .flex_shrink_0()
-                        .rounded(radius)
-                        // The thumb rests on the start edge and travels to the end.
-                        .flex_row_dir(cx)
-                        .items_center()
-                        // The thumb inset is a 1px border plus 1px padding,
-                        // not a 2px border: the focus ring tints the border
-                        // solid, and that 1px line is what keeps the ring
-                        // visible on an unchecked track. Its 50% halo alone
-                        // lands within a few values of `switch.background`
-                        // in both default modes.
-                        .border_1()
-                        .border_color(cx.theme().transparent)
-                        .p(inset - px(1.))
-                        .when(!checked, |this| this.bg(unchecked_bg))
-                        .styles(|styles| {
-                            styles
-                                .checked(|style| style.bg(checked_bg))
-                                .disabled(|style| style.bg(disabled_bg))
-                        })
-                        // The ring hugs the track, not the row, so the label
-                        // stays outside it.
-                        .when(focus_visible && self.focus_ring_enabled, |this| {
-                            this.focus_ring_style(window, cx)
-                        })
-                        .map(|this| self.tooltip.apply(this))
-                        .child(
-                            // Switch Toggle
-                            SwitchThumb::new(checked)
-                                .rounded(radius)
-                                .size(bar_width)
-                                .inset_s(thumb_x, cx)
-                                .bg(toggle_bg),
-                        ),
-                )
-                .when_some(self.label, |this, label| {
-                    this.child(
-                        div()
+                    .when_some(accessibility_label, |this, label| {
+                        this.accessibility_label(label)
+                    })
+                    .when_some(on_click, |this, on_click| {
+                        this.on_change(move |next, _, window, cx| on_click(&next, window, cx))
+                    })
+                    .tab_stop(self.tab_stop)
+                    .tab_index(self.tab_index)
+                    .track_focus(&focus_handle)
+                    // A pointer press does not move focus, as with Button,
+                    // Checkbox and Radio: the focus ring is for the keyboard.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.prevent_default();
+                    })
+                    .h_flex()
+                    .gap_2()
+                    .items_start()
+                    // `label_side` is logical: Right means after the track, which
+                    // is its left in a right-to-left layout.
+                    .when(self.label_side.is_left() != rtl, |this| {
+                        this.flex_row_reverse()
+                    })
+                    .child(
+                        // Switch Bar
+                        SwitchTrack::new((self.id.clone(), "track"))
+                            .checked(checked)
+                            .disabled(self.disabled)
                             .when(cfg!(test), |this| {
-                                this.debug_selector(|| "switch-label".into())
+                                this.debug_selector(|| "switch-bar".into())
                             })
-                            .min_w_0()
-                            .line_height(bg_height)
-                            .child(label),
+                            .w(bg_width)
+                            .h(bg_height)
+                            .flex_shrink_0()
+                            .rounded(radius)
+                            // The thumb rests on the start edge and travels to the end.
+                            .flex_row_dir(cx)
+                            .items_center()
+                            // The thumb inset is a 1px border plus 1px padding,
+                            // not a 2px border: the focus ring tints the border
+                            // solid, and that 1px line is what keeps the ring
+                            // visible on an unchecked track. Its 50% halo alone
+                            // lands within a few values of `switch.background`
+                            // in both default modes.
+                            .border_1()
+                            .border_color(cx.theme().transparent)
+                            .p(inset - px(1.))
+                            .when(!checked, |this| this.bg(unchecked_bg))
+                            .styles(|styles| {
+                                styles
+                                    .checked(|style| style.bg(checked_bg))
+                                    .disabled(|style| style.bg(disabled_bg))
+                            })
+                            // The ring hugs the track, not the row, so the label
+                            // stays outside it.
+                            .when(focus_visible && self.focus_ring_enabled, |this| {
+                                this.focus_ring_style(window, cx)
+                            })
+                            .map(|this| self.tooltip.apply(this))
+                            .child(
+                                // Switch Toggle
+                                SwitchThumb::new(checked)
+                                    .rounded(radius)
+                                    .size(bar_width)
+                                    .inset_s(thumb_x, cx)
+                                    .bg(toggle_bg),
+                            ),
                     )
-                }),
-        )
+                    .when_some(self.label, |this, label| {
+                        this.child(
+                            div()
+                                .when(cfg!(test), |this| {
+                                    this.debug_selector(|| "switch-label".into())
+                                })
+                                .min_w_0()
+                                .line_height(bg_height)
+                                .child(label),
+                        )
+                    }),
+            )
     }
 }
 

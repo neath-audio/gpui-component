@@ -302,14 +302,6 @@ struct StickyLayer {
     child: AnyElement,
 }
 
-impl IntoElement for StickyLayer {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for StickyLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();

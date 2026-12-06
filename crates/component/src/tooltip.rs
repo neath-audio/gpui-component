@@ -9,9 +9,8 @@ use std::{
 use gpui::{
     Action, AnyElement, AnyView, App, AppContext, AvailableSpace, Bounds, Context, Corners,
     ElementId, GlobalElementId, IntoElement, MouseButton, ParentElement, Pixels, Render,
-    SharedString, Size,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window, div, prelude::FluentBuilder, px,
-    size,
+    SharedString, Size, StatefulInteractiveElement, StyleRefinement, Styled, Window, div,
+    prelude::FluentBuilder, px, size,
 };
 pub use gpui_base::TooltipDefaults;
 use gpui_base::{

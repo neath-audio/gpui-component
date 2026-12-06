@@ -95,7 +95,14 @@ trait MaterialPaintTarget {
 
 impl MaterialPaintTarget for Window {
     fn paint_layer<R>(&mut self, bounds: Bounds<Pixels>, paint: impl FnOnce(&mut Self) -> R) -> R {
-        Window::paint_layer(self, bounds, paint)
+        // GPUI Fast keeps the layer bounds to record scroll layers.
+        #[cfg(feature = "gpui-fast")]
+        return Window::paint_layer(self, bounds, paint);
+        #[cfg(not(feature = "gpui-fast"))]
+        {
+            let _ = bounds;
+            Window::paint_layer(self, paint)
+        }
     }
 
     fn paint_backdrop_blur(
@@ -104,6 +111,11 @@ impl MaterialPaintTarget for Window {
         corner_radii: Corners<Pixels>,
         blur_radius: Pixels,
     ) {
+        // The backdrop blur is Neath's addition to the vendored `gpui-pre`.
+        // GPUI Fast has none, so a material there keeps only its tint.
+        #[cfg(feature = "gpui-fast")]
+        let _ = (bounds, corner_radii, blur_radius);
+        #[cfg(not(feature = "gpui-fast"))]
         Window::paint_backdrop_blur(self, bounds, corner_radii, blur_radius);
     }
 
@@ -190,14 +202,6 @@ impl Element for Material {
 
         let material = resolve_material(Theme::global(cx), self.depth);
         self.paint_resolved(bounds, material, window, cx);
-    }
-}
-
-impl IntoElement for Material {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

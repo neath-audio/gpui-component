@@ -168,14 +168,6 @@ struct Shaped {
     align: TextAlign,
 }
 
-impl IntoElement for MarqueeLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for MarqueeLine {
     type RequestLayoutState = ();
     type PrepaintState = Shaped;

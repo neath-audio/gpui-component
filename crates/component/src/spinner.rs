@@ -82,7 +82,7 @@ fn arc_path(
     stroke: Pixels,
     fraction: f32,
     phase: f32,
-) -> Option<Path<Pixels>> {
+) -> Option<Path> {
     if radius <= px(0.) {
         return None;
     }

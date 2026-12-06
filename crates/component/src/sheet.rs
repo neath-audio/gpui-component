@@ -487,11 +487,6 @@ mod tests {
         let (top, in_place) = first_frame_child_top(cx, true);
         assert!(top > in_place, "still below its place on the first frame");
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn rtl_mirrors_left_and_right_sheets() {

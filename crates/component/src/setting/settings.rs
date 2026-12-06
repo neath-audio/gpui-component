@@ -615,7 +615,8 @@ impl SettingsState {
     pub fn set_selected_index(&mut self, index: SelectIndex, cx: &mut Context<Self>) {
         self.selected_index = index;
         self.deferred_scroll_group_ix = index.group_ix;
-        self.navigation.update(cx, |navigation, cx| navigation.clear(cx));
+        self.navigation
+            .update(cx, |navigation, cx| navigation.clear(cx));
         cx.notify();
     }
 

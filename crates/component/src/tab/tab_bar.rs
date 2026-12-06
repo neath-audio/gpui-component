@@ -2289,17 +2289,18 @@ mod tests {
             let (chosen, background) = cx.update(|window, cx| {
                 let active: Background = cx.theme().tokens.tab_active.into();
                 let background: Background = cx.theme().tokens.background.into();
-                let quads = window.painted_quads();
-                (
-                    quads
-                        .iter()
-                        .filter(|quad| quad.background == active)
-                        .count(),
-                    quads
-                        .iter()
-                        .filter(|quad| quad.background == background)
-                        .count(),
-                )
+                // GPUI paints a rounded quad as several pieces that share
+                // its bounds, so a surface is counted once per bounds.
+                let surfaces = |color: Background| {
+                    let mut bounds = Vec::new();
+                    for quad in window.painted_quads() {
+                        if quad.background == color && !bounds.contains(&quad.bounds) {
+                            bounds.push(quad.bounds);
+                        }
+                    }
+                    bounds.len()
+                };
+                (surfaces(active), surfaces(background))
             });
             assert_eq!(chosen, 1, "{frame} frame");
             assert_eq!(background, 0, "{frame} frame");

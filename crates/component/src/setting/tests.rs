@@ -5,8 +5,8 @@ use crate::{
     setting::{SettingGroup, SettingItem, SettingSection, SettingSubPage},
 };
 use gpui::{
-    Context, Focusable as _, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, Render, ScrollDelta,
-    ScrollEvent, TestAppContext, VisualTestContext, actions, point, size,
+    Context, KeyBinding, KeyDownEvent, KeyUpEvent, Keystroke, Render, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, actions, point, size,
 };
 
 actions!(settings_test, [Dismiss]);

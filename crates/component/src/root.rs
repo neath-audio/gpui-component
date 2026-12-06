@@ -426,6 +426,11 @@ impl WindowState {
     /// container still holds focus after that frame, focus moves to its first
     /// tab stop. A control the application focused itself, while opening or
     /// while building the dialog, keeps focus.
+    ///
+    /// Neath: focus only moves when that first stop takes text. A dialog whose
+    /// first stop is a button keeps focus on the container, as it did before
+    /// upstream's #4180: with Cancel focused, Return would press Cancel
+    /// instead of confirming the dialog.
     fn schedule_initial_focus(container: FocusHandle, window: &mut Window, cx: &mut App) {
         window.defer(cx, move |window, cx| {
             if !container.is_focused(window) {
@@ -445,6 +450,15 @@ impl WindowState {
                 }
                 visited.push(focused);
                 window.focus_next(cx);
+            }
+            // The innermost key context is the focused control's own when it
+            // has one, which a text input does and a button does not.
+            let takes_text = window
+                .context_stack()
+                .last()
+                .is_some_and(|context| context.contains("Input"));
+            if !takes_text {
+                container.focus(window, cx);
             }
         });
     }

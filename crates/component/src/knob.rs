@@ -847,7 +847,7 @@ impl RenderOnce for Knob {
                         cx.stop_propagation();
                     }
                 });
-                let release_memory = memory.clone();
+                let release_memory = memory;
                 window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                     if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
                         return;
@@ -1018,14 +1018,6 @@ struct Semantics<E: Element> {
     inner: E,
     disabled: bool,
     readonly: bool,
-}
-
-impl<E: Element> IntoElement for Semantics<E> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl<E: Element> Element for Semantics<E> {

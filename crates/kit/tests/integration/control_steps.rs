@@ -138,6 +138,13 @@ fn switch_disabled_before_keyboard_release_cannot_request_a_value(cx: &mut TestA
         window.render_frame(cx);
         window.click("notifications", cx);
         assert_eq!(content.read(cx).changes, vec![true]);
+        // Neath's switch leaves focus where it was on a pointer press, as
+        // Checkbox and Radio do, so the keyboard takes focus to it.
+        for _ in 0..3 {
+            if window.find_by_label("Notifications").focused() != Some(true) {
+                window.press("tab", cx);
+            }
+        }
         assert_eq!(window.find_by_label("Notifications").focused(), Some(true));
         window.key_down("space", false, cx);
         assert_eq!(content.read(cx).changes, vec![true]);

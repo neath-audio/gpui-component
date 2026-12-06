@@ -827,7 +827,14 @@ where
         self.select_row(row_ix, false, cx);
     }
 
-    pub(super) fn select_row(&mut self, row_ix: usize, scroll: bool, cx: &mut Context<Self>) {
+    /// Selects the row and, with `scroll`, reveals it the way a click or an
+    /// arrow key does: at the bottom of the view when it is below the row it
+    /// replaces, at the top otherwise.
+    ///
+    /// Public for Neath, whose tables move the selection themselves and
+    /// relied on [`TableState::set_selected_row`] scrolling before upstream's
+    /// #4046.
+    pub fn select_row(&mut self, row_ix: usize, scroll: bool, cx: &mut Context<Self>) {
         let is_down = match self.selected_row {
             Some(selected_row) => row_ix > selected_row,
             None => true,
@@ -3439,24 +3446,15 @@ where
                         })),
                 )
             })
-            // A right-click on the header or below the rows is not on a row:
-            // drop the last right-clicked row so the menu is not built for it.
-            // Rows set it again on their own mouse down, which runs before
-            // this listener's bubble phase.
+            // A right-click on the header is not on a row: drop the last
+            // right-clicked row so the menu is not built for it. The body
+            // below does the same for its own presses and reports the ones
+            // no row claims, once.
             .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, _, _| {
                 if e.button == MouseButton::Right {
                     this.right_clicked_row = None;
                 }
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    if this.right_clicked_row.is_none() && this.right_clicked_cell.is_none() {
-                        this.on_row_right_click(e, None, window, cx);
-                        cx.notify();
-                    }
-                }),
-            )
             .context_menu({
                 let view = cx.entity();
                 move |this, window: &mut Window, cx: &mut Context<PopupMenu>| {
@@ -4042,6 +4040,42 @@ mod tests {
             Some(4)
         );
         assert!(offset(cx) > scrolled);
+    }
+
+    /// Neath moves the selection itself and expects the row to come into
+    /// view, as `set_selected_row` brought it before upstream's #4046.
+    #[gpui::test]
+    fn select_row_with_scroll_reveals_a_row_outside_the_view(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            BounceTable(cx.new(|cx| TableState::new(BounceDelegate, window, cx)))
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        let offset = |cx: &mut gpui::VisualTestContext| {
+            state.read_with(cx, |state, _| {
+                state
+                    .vertical_scroll_handle
+                    .0
+                    .borrow()
+                    .base_handle
+                    .offset()
+                    .y
+            })
+        };
+        assert_eq!(offset(cx), px(0.));
+
+        state.update(cx, |state, cx| state.select_row(39, false, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(offset(cx), px(0.), "without `scroll` the view stays");
+
+        state.update(cx, |state, cx| state.select_row(38, true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(offset(cx) < px(0.), "a row below the view is scrolled to");
+
+        state.update(cx, |state, cx| state.select_row(0, true, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(offset(cx), px(0.), "a row above the view is scrolled to");
     }
 
     struct ThreeRowsDelegate;
@@ -4724,19 +4758,25 @@ mod neath_tests {
             )
         });
 
+        // GPUI paints a rounded quad as several pieces that share its bounds,
+        // so a surface is counted once per bounds. Two surfaces of one colour
+        // laid over each other would still show as two.
+        let surfaces = |color: gpui::Background| {
+            let mut bounds = Vec::new();
+            for quad in &quads {
+                if quad.background == color && !bounds.contains(&quad.bounds) {
+                    bounds.push(quad.bounds);
+                }
+            }
+            bounds
+        };
         assert_eq!(
-            quads
-                .iter()
-                .filter(|quad| quad.background == table_head)
-                .count(),
+            surfaces(table_head).len(),
             1,
             "fixed and scrolling header panes must share one translucent surface"
         );
         assert_eq!(
-            quads
-                .iter()
-                .filter(|quad| quad.background == table_active)
-                .count(),
+            surfaces(table_active).len(),
             1,
             "plain selected rows must use the semantic table-active surface"
         );

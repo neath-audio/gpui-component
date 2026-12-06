@@ -69,7 +69,6 @@ pub struct SettingsStory {
     focus_handle: FocusHandle,
     group_variant: GroupBoxVariant,
     size: Size,
-    navigation: Entity<SettingsNavigation>,
     settings: Entity<SettingsState>,
 }
 
@@ -161,8 +160,8 @@ impl SettingsStory {
             focus_handle: cx.focus_handle(),
             group_variant: GroupBoxVariant::Outline,
             size: Size::default(),
+            // The state keeps the navigation it shares with the leave guard.
             settings: cx.new(|cx| SettingsState::with_navigation(&navigation, window, cx)),
-            navigation,
         }
     }
 

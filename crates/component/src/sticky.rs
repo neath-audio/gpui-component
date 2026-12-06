@@ -280,14 +280,6 @@ fn top(
     next.map_or(pinned, |next| pinned.min(next - height))
 }
 
-impl IntoElement for StickyLayer {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for StickyLayer {
     type RequestLayoutState = ();
     type PrepaintState = ();

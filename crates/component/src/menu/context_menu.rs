@@ -646,6 +646,7 @@ fn open_menu(trigger: &Rc<Trigger>, position: Point<Pixels>, window: &mut Window
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Theme;
     use crate::menu::PopupMenuItem;
     use gpui::{
         Context, FocusHandle, IntoElement, KeyBinding, Render, TestAppContext, VisualTestContext,
@@ -1107,6 +1108,8 @@ mod tests {
     fn click_below_open_menu(occlude: bool, cx: &mut TestAppContext) -> bool {
         cx.update(|cx| {
             cx.set_global(Theme::default());
+            // Neath's menus record their bounds in the UI global state.
+            crate::global_state::init(cx);
             super::super::popup_menu::init(cx);
         });
         let clicked = Rc::new(Cell::new(false));

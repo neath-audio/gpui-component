@@ -3,8 +3,8 @@ use gpui::{
     AnyElement, App, Axis, Div, InteractiveElement as _, IntoElement, ParentElement, Rems,
     SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder as _,
 };
-use rust_i18n::t;
 use gpui_base::LogicalStyledExt as _;
+use rust_i18n::t;
 use std::{any::TypeId, ops::Deref, rc::Rc};
 
 use crate::{

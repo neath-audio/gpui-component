@@ -1830,10 +1830,10 @@ pub(crate) mod tests {
         );
     }
 
-    /// Without a text field, the first button in the tab order takes focus;
-    /// the close button, painted last, does not.
+    /// Without a text field, no button takes focus when the dialog opens:
+    /// it stays on the dialog, where Return and Escape reach its actions.
     #[gpui::test]
-    fn opening_focuses_the_first_button(cx: &mut TestAppContext) {
+    fn opening_a_dialog_of_buttons_keeps_the_dialog_focused(cx: &mut TestAppContext) {
         let cx = window(cx, size(px(1000.), px(800.)));
         let (cancel, ok) = cx.update(|_, cx| (cx.focus_handle(), cx.focus_handle()));
         let (first, second) = (cancel.clone(), ok.clone());
@@ -1844,16 +1844,52 @@ pub(crate) mod tests {
                     .child(Button::new("ok").label("Delete").track_focus(&second)),
             )
         });
-        cx.update(|window, _| {
-            assert!(cancel.is_focused(window));
+        cx.update(|window, cx| {
+            let state = WindowState::read(window, cx);
+            assert!(state.active_dialogs[0].focus_handle().is_focused(window));
+            assert!(!cancel.is_focused(window));
             assert!(!ok.is_focused(window));
         });
     }
 
-    /// The button a dialog focuses on opening draws no focus ring, because
-    /// the user did not move focus there; the ring shows once they press Tab.
+    /// Return confirms a dialog of buttons. With its first button focused on
+    /// opening, Return would press that button, which is Cancel.
     #[gpui::test]
-    fn the_button_focused_on_opening_shows_its_ring_only_after_tab(cx: &mut TestAppContext) {
+    fn return_confirms_a_dialog_of_buttons(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let confirmed = Rc::new(Cell::new(false));
+        let cancelled = Rc::new(Cell::new(false));
+        let (on_ok, on_cancel) = (confirmed.clone(), cancelled.clone());
+        open(cx, move |dialog, _, _| {
+            let (on_ok, on_cancel) = (on_ok.clone(), on_cancel.clone());
+            dialog
+                .title("Delete?")
+                .child("body")
+                .on_ok(move |_, _, _| {
+                    on_ok.set(true);
+                    true
+                })
+                .footer(
+                    div()
+                        .child(
+                            Button::new("cancel")
+                                .label("Cancel")
+                                .on_click(move |_, _, _| on_cancel.set(true)),
+                        )
+                        .child(Button::new("ok").label("Delete")),
+                )
+        });
+
+        cx.simulate_keystrokes("enter");
+        frame(cx);
+        assert!(confirmed.get(), "Return confirms the dialog");
+        assert!(!cancelled.get(), "Return does not press Cancel");
+    }
+
+    /// No button of a dialog draws a focus ring when it opens; the ring shows
+    /// on the first button once the user presses Tab.
+    #[gpui::test]
+    fn a_button_shows_its_ring_once_tab_reaches_it(cx: &mut TestAppContext) {
         let cx = window(cx, size(px(1000.), px(800.)));
         let (cancel, ok) = cx.update(|_, cx| (cx.focus_handle(), cx.focus_handle()));
         let (first, second) = (cancel.clone(), ok.clone());
@@ -1864,15 +1900,14 @@ pub(crate) mod tests {
                     .child(Button::new("ok").label("Delete").track_focus(&second)),
             )
         });
-        cx.update(|window, _| assert!(cancel.is_focused(window)));
         assert!(
             cx.debug_bounds("focus-ring").is_none(),
-            "the button focused on opening draws no ring"
+            "no button draws a ring when the dialog opens"
         );
 
         cx.simulate_keystrokes("tab");
         frame(cx);
-        cx.update(|window, _| assert!(ok.is_focused(window)));
+        cx.update(|window, _| assert!(cancel.is_focused(window)));
         assert!(
             cx.debug_bounds("focus-ring").is_some(),
             "the button reached with Tab draws its ring"
@@ -1966,6 +2001,10 @@ pub(crate) mod tests {
                     this.child(Button::new("theme").label("Theme").track_focus(&tracked))
                 }))
         });
+        // A dialog of buttons opens with the dialog focused, so the control
+        // is focused the way a press of Tab or a click would.
+        cx.update(|window, cx| button.focus(window, cx));
+        frame(cx);
         cx.update(|window, _| assert!(button.is_focused(window)));
 
         show_button.set(false);
@@ -2008,6 +2047,8 @@ pub(crate) mod tests {
                     }),
             )
         });
+        cx.update(|window, cx| button.focus(window, cx));
+        frame(cx);
         cx.update(|window, _| assert!(button.is_focused(window)));
 
         show_button.set(false);
