@@ -66,6 +66,7 @@ pub mod knob;
 pub mod label;
 pub mod link;
 pub mod list;
+pub mod live_region;
 pub mod marker;
 pub mod marquee;
 pub mod menu;

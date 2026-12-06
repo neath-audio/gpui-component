@@ -4,9 +4,12 @@ use std::{rc::Rc, time::Duration};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, ClickEvent, DefiniteLength, DismissEvent, Edges,
     EventEmitter, FocusHandle, InteractiveElement as _, IntoElement, ParentElement, Pixels,
-    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px,
+    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, px, rems,
 };
-use gpui_base::{ElementExt as _, Sheet as BaseSheet, TextSelectionScopeId, actions::Cancel};
+use gpui_base::{
+    ElementExt as _, LayoutDirection, LogicalStyledExt as _, Sheet as BaseSheet,
+    TextSelectionScopeId, actions::Cancel,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +33,18 @@ const TITLE_STRIP_HEIGHT: Pixels = px(40.);
 
 /// Height of a sheet's footer row.
 const FOOTER_HEIGHT: Pixels = px(40.);
+
+/// The physical side a sheet opened at `placement` slides in from.
+///
+/// Left and right are written for left-to-right layout, so `Right` (the
+/// default) is the end edge: in RTL the sheet slides in from the left.
+pub(crate) fn physical_placement(placement: Placement, direction: LayoutDirection) -> Placement {
+    match (placement, direction) {
+        (Placement::Left, LayoutDirection::Rtl) => Placement::Right,
+        (Placement::Right, LayoutDirection::Rtl) => Placement::Left,
+        (placement, _) => placement,
+    }
+}
 
 /// The settings for sheets.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -227,11 +242,12 @@ impl RenderOnce for Sheet {
                 // Title strip
                 h_flex()
                     .flex_none()
+                    .flex_row_dir(cx)
                     .justify_between()
                     .gap_2()
                     .h(TITLE_STRIP_HEIGHT)
-                    .pl_3()
-                    .pr_2()
+                    .ps(rems(0.75), cx)
+                    .pe(rems(0.5), cx)
                     .w_full()
                     .child(self.title.unwrap_or(div().into_any_element()))
                     .child(
@@ -251,8 +267,8 @@ impl RenderOnce for Sheet {
                     v_flex()
                         .size_full()
                         .overflow_y_scrollbar()
-                        .pl(paddings.left)
-                        .pr(paddings.right)
+                        .ps(paddings.left, cx)
+                        .pe(paddings.right, cx)
                         .children(self.children),
                 ),
             )
@@ -470,5 +486,25 @@ mod tests {
     fn a_sheet_slides_in_by_default(cx: &mut TestAppContext) {
         let (top, in_place) = first_frame_child_top(cx, true);
         assert!(top > in_place, "still below its place on the first frame");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rtl_mirrors_left_and_right_sheets() {
+        let rtl = LayoutDirection::Rtl;
+        assert_eq!(physical_placement(Placement::Right, rtl), Placement::Left);
+        assert_eq!(physical_placement(Placement::Left, rtl), Placement::Right);
+        assert_eq!(
+            physical_placement(Placement::Bottom, rtl),
+            Placement::Bottom
+        );
+        assert_eq!(
+            physical_placement(Placement::Right, LayoutDirection::Ltr),
+            Placement::Right
+        );
     }
 }

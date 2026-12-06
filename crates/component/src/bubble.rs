@@ -119,7 +119,7 @@ impl Styled for Bubble {
 }
 
 impl RenderOnce for Bubble {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let variant = self.variant;
         let mut content = self.content;
         content.variant = variant;
@@ -136,9 +136,12 @@ impl RenderOnce for Bubble {
             .when(variant == BubbleVariant::Ghost, |this| {
                 this.w_full().max_w_full()
             })
-            .when_some(self.alignment, |this, alignment| match alignment {
-                MessageAlignment::Start => this.self_start().mr_auto(),
-                MessageAlignment::End => this.self_end().ml_auto(),
+            .when_some(self.alignment, |this, alignment| {
+                if alignment.is_right(cx) {
+                    this.self_end().ml_auto()
+                } else {
+                    this.self_start().mr_auto()
+                }
             })
             .refine_style(&self.style)
             .child(content)
@@ -207,9 +210,12 @@ impl RenderOnce for BubbleContent {
             .py_2()
             .text_ui(cx)
             .line_height(relative(1.625))
-            .when_some(self.alignment, |this, alignment| match alignment {
-                MessageAlignment::Start => this.self_start(),
-                MessageAlignment::End => this.self_end(),
+            .when_some(self.alignment, |this, alignment| {
+                if alignment.is_right(cx) {
+                    this.self_end()
+                } else {
+                    this.self_start()
+                }
             })
             .map(|this| match self.variant {
                 BubbleVariant::Filled => this
@@ -410,11 +416,12 @@ impl RenderOnce for BubbleReactions {
             .when(self.side == BubbleReactionSide::Bottom, |this| {
                 this.bottom(-rems(1.25))
             })
-            .when(self.alignment == MessageAlignment::Start, |this| {
-                this.left_3()
-            })
-            .when(self.alignment == MessageAlignment::End, |this| {
-                this.right_3()
+            .map(|this| {
+                if self.alignment.is_right(cx) {
+                    this.right_3()
+                } else {
+                    this.left_3()
+                }
             })
             .refine_style(&self.style)
             .children(children)

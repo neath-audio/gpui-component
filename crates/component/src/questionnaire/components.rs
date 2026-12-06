@@ -15,6 +15,7 @@ use crate::{
     icon::IconNamed as _,
     input::Input,
     kbd::Kbd,
+    styled::is_focus_visible,
 };
 
 use gpui_base::questionnaire::{
@@ -779,7 +780,7 @@ fn style_choice_card<T>(
     selected: bool,
     disabled: bool,
     invalid: bool,
-    focused: bool,
+    focus_visible: bool,
     instance_style: &StyleRefinement,
     window: &Window,
     cx: &App,
@@ -814,7 +815,7 @@ where
         .when(!disabled, |this| {
             this.hover(|style| style.bg(tokens.colors.muted.opacity(0.5)))
         })
-        .when(focused, |this| this.focus_ring_style(window, cx))
+        .when(focus_visible, |this| this.focus_ring_style(window, cx))
         .when(disabled, |this| this.opacity(0.5))
         .refine_style(instance_style)
         .child(indicator)
@@ -855,14 +856,14 @@ impl RenderOnce for QuestionnaireChoice {
         let colors = cx.theme().semantic_tokens().colors;
         let radius = cx.theme().semantic_tokens().radius;
         let indicator_background = cx.theme().input_background();
-        let mono_font = cx.theme().semantic_tokens().typography.mono.clone();
+        let mono_font = cx.theme().semantic_tokens().typography.mono;
         let size = resolve_size(self.size, &self.state, cx);
         let metrics = QuestionnaireMetrics::new(size, cx);
         let indicator_offset = center_on_answer_line(metrics.indicator_size, size, cx);
         let shortcut_offset = center_on_answer_line(metrics.shortcut_size, size, cx);
-        let focused = focus_handle
+        let focus_visible = focus_handle
             .as_ref()
-            .is_some_and(|focus_handle| focus_handle.is_focused(window));
+            .is_some_and(|focus_handle| is_focus_visible(focus_handle, window));
         let has_children = !self.children.is_empty();
         let check_path = crate::resolve_icon_path(IconName::Check.path(), cx);
 
@@ -998,7 +999,7 @@ impl RenderOnce for QuestionnaireChoice {
                 selected,
                 disabled,
                 invalid,
-                focused,
+                focus_visible,
                 &instance_style,
                 window,
                 cx,
@@ -1013,7 +1014,7 @@ impl RenderOnce for QuestionnaireChoice {
                 selected,
                 disabled,
                 invalid,
-                focused,
+                focus_visible,
                 &instance_style,
                 window,
                 cx,

@@ -59,7 +59,7 @@ NumberInput::new(&integer_input)
 
 如需仅发出 `NumberInputEvent::Step` 事件（由订阅方负责更新数值），可调用 `state.set_step(None, window, cx)`。
 
-手动输入的越界值在输入过程中会被保留，失焦时自动收敛到范围内。步进遵循 Web 行为：无法朝按键方向移动数值的步进不会生效（例如数值已等于或低于 `min` 时按 `↓` 不会变化）。
+手动输入的越界值在输入过程中会被保留，失焦时自动收敛到范围内。步进遵循 Web 行为：无法朝按键方向移动数值的步进不会生效（例如数值已等于或低于 `min` 时按 `↓` 不会变化），对应方向的步进按钮也会禁用，直到数值或范围发生变化。设置了 `min` 时，空值同样无法向下步进：按 `↓` 保持为空，按 `↑` 则从范围内开始取值。
 
 ```rust
 let stepper_input = cx.new(|cx|
@@ -123,6 +123,14 @@ NumberInput::new(&currency_input)
 NumberInput::new(&input).large()
 NumberInput::new(&input)
 NumberInput::new(&input).small()
+```
+
+### 步进按钮
+
+默认会创建递增和递减按钮。调用 `.stepper(false)` 可省略按钮；仍可使用 `↑` 和 `↓` 键调整数值：
+
+```rust
+NumberInput::new(&input).stepper(false)
 ```
 
 ### 前缀与后缀
@@ -226,6 +234,7 @@ NumberInput::decrement(&number_input, window, cx);
 | `size(size)` | 设置尺寸 |
 | `prefix(el)` | 添加前缀元素 |
 | `suffix(el)` | 添加后缀元素 |
+| `stepper(bool)` | 创建或省略递增/递减按钮 |
 | `appearance(bool)` | 开启或关闭默认样式 |
 | `accessibility_label(str)` | 屏幕阅读器朗读的名称 |
 | `disabled(bool)` | 设置禁用状态 |

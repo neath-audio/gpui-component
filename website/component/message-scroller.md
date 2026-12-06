@@ -21,7 +21,7 @@ one state entity per scroller.
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::{
-    IntoElement as _, ParentElement as _, StyleRefinement, Styled as _,
+    IntoElement as _, ListAlignment, ParentElement as _, StyleRefinement, Styled as _,
     prelude::FluentBuilder as _,
 };
 use gpui_kit::component::{
@@ -65,6 +65,43 @@ application's saved message ID or index, then resolve it to the current index
 after records are loaded. `reset(...)` replaces the known row count and
 re-engages tail following; call `scroll_to_item(...)` after it when the product
 needs a different initial row.
+
+`scroll_to_item(...)` puts the top of the row at the top of the viewport. To
+bring a reader back to the same pixel, save `logical_scroll_top()` when they
+leave and pass it to `scroll_to_offset(...)`:
+
+```rust
+// Leaving the thread.
+let saved = scroller.read(cx).logical_scroll_top();
+
+// Coming back, with the same rows.
+scroller.update(cx, |state, cx| {
+    state.reset(messages.len(), cx);
+    let _ = state.scroll_to_offset(saved, cx);
+});
+```
+
+If rows were added or removed before `saved.item_ix` in between, move the
+index by that count first.
+
+## Short transcripts
+
+A transcript shorter than the viewport starts at the top by default. A
+messaging app that wants it at the bottom, next to the composer, sets the
+list's alignment when it creates the state:
+
+```rust
+let scroller = cx.new(|cx| {
+    MessageScrollerState::new(messages.len(), cx).with_alignment(ListAlignment::Bottom)
+});
+```
+
+A transcript taller than the viewport scrolls and follows its tail the same
+with either alignment. A bottom-aligned list keeps no row at its top while it
+shows its end, so there `logical_scroll_top()` reports `item_count()`, a
+position `scroll_to_offset(...)` refuses: a position saved at the end leaves
+the reader at the end, where `reset(...)` puts them. Scrolled away from the
+end, it reports the row at the top again.
 
 ## Render rows and an empty state
 
@@ -377,6 +414,7 @@ model around this component.
 | Method | Default/return | Purpose |
 | --- | --- | --- |
 | `new(item_count, cx)` | tail following enabled | Create state for the current row count. |
+| `with_alignment(alignment)` | `ListAlignment::Top` | Set where a transcript shorter than the viewport sits. |
 | `item_count()` | current count | Read the virtual-list row count. |
 | `is_scrolled_up()` | `false` until away from tail | Report whether a jump/new-content affordance is useful. |
 | `is_following_tail()` | `true` initially | Report whether appended rows are followed. |
@@ -387,6 +425,7 @@ model around this component.
 | `remeasure(cx)` | — | Remeasure all rows after global layout changes. |
 | `remeasure_items(range, cx)` | `true` if valid | Remeasure selected dynamic rows. |
 | `scroll_to_item(index, cx)` | `false` if out of range | Navigate to an arbitrary row index. |
+| `scroll_to_offset(offset, cx)` | `false` if out of range | Restore a position `logical_scroll_top()` returned, to the pixel. |
 | `scroll_to_end(cx)` | tail following enabled | Move to the latest row and resume following. |
 
 ### `MessageScroller`

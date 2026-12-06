@@ -1,3 +1,4 @@
+use gpui_base::LogicalStyledExt as _;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
@@ -8,7 +9,11 @@ use gpui::{
 use gpui_base::{Toggle as BaseToggle, ToggleGroup as BaseToggleGroup};
 use smallvec::{SmallVec, smallvec};
 
-use crate::{ActiveTheme, Disableable, Icon, Sizable, Size, StyledExt, tooltip::ComponentTooltip};
+use crate::{
+    ActiveTheme, Disableable, Icon, Sizable, Size, StyledExt,
+    styled::{FocusLine, focus_style, is_focus_visible},
+    tooltip::ComponentTooltip,
+};
 
 #[derive(Default, Copy, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ToggleVariant {
@@ -43,6 +48,8 @@ pub struct Toggle {
     children: SmallVec<[AnyElement; 1]>,
     on_click: Option<Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>>,
     tooltip: ComponentTooltip,
+    /// The text of the first [`label`](Self::label), used as the accessible name.
+    label: Option<SharedString>,
 }
 
 impl Toggle {
@@ -65,6 +72,7 @@ impl Toggle {
             children: smallvec![],
             on_click: None,
             tooltip: ComponentTooltip::default(),
+            label: None,
         }
     }
 
@@ -85,6 +93,9 @@ impl Toggle {
     /// Add a label to the toggle.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self {
         let label: SharedString = label.into();
+        if self.label.is_none() {
+            self.label = Some(label.clone());
+        }
         self.children.push(label.into_any_element());
         self
     }
@@ -155,27 +166,44 @@ impl Styled for Toggle {
 }
 
 impl RenderOnce for Toggle {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let checked = self.checked;
         let disabled = self.disabled;
+        let focus_handle = window
+            .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let focus_visible = is_focus_visible(&focus_handle, window);
+        let tooltip_text = self.tooltip.text.as_ref().map(|(text, _)| text.clone());
+        // The visible label names the toggle, as it does a Button. An
+        // icon-only toggle falls back to its tooltip; with a label, the
+        // tooltip describes it instead.
+        let (accessibility_label, description) = match self.label.clone() {
+            Some(label) => (Some(label), tooltip_text),
+            None => (tooltip_text, None),
+        };
         let hoverable = !disabled && !checked;
         let rounding = cx.theme().radius;
         let pressed_background = cx.theme().tokens.accent;
         let pressed_foreground = cx.theme().accent_foreground;
         let instance_style = self.style.clone();
+        let (border_corners, border_edges) =
+            super::logical_corners_edges(self.border_corners, self.border_edges, cx);
 
         BaseToggle::new(self.id)
+            .track_focus(&focus_handle)
             .pressed(checked)
             .disabled(disabled)
-            .when_some(
-                self.tooltip.text.as_ref().map(|(text, _)| text.clone()),
-                |this, label| this.accessibility_label(label),
-            )
+            .when_some(accessibility_label, |this, label| {
+                this.accessibility_label(label)
+            })
+            .when_some(description, |this, description| {
+                this.aria_description(description)
+            })
             .when_some(self.on_click, |this, on_click| {
                 this.on_change(move |next, _, window, cx| on_click(&next, window, cx))
             })
-            .flex()
-            .flex_row()
+            .flex_row_dir(cx)
             .line_height(relative(1.25))
             .items_center()
             .justify_center()
@@ -186,23 +214,17 @@ impl RenderOnce for Toggle {
                 Size::Large => this.min_w_9().h_9().px_3(),
                 _ => this.min_w_8().h_8().px_2(),
             })
-            .when(self.border_corners.top_left, |this| {
-                this.rounded_tl(rounding)
-            })
-            .when(self.border_corners.top_right, |this| {
-                this.rounded_tr(rounding)
-            })
-            .when(self.border_corners.bottom_left, |this| {
-                this.rounded_bl(rounding)
-            })
-            .when(self.border_corners.bottom_right, |this| {
+            .when(border_corners.top_left, |this| this.rounded_tl(rounding))
+            .when(border_corners.top_right, |this| this.rounded_tr(rounding))
+            .when(border_corners.bottom_left, |this| this.rounded_bl(rounding))
+            .when(border_corners.bottom_right, |this| {
                 this.rounded_br(rounding)
             })
             .when(self.variant == ToggleVariant::Outline, |this| {
-                this.when(self.border_edges.left, |this| this.border_l_1())
-                    .when(self.border_edges.right, |this| this.border_r_1())
-                    .when(self.border_edges.top, |this| this.border_t_1())
-                    .when(self.border_edges.bottom, |this| this.border_b_1())
+                this.when(border_edges.left, |this| this.border_l_1())
+                    .when(border_edges.right, |this| this.border_r_1())
+                    .when(border_edges.top, |this| this.border_t_1())
+                    .when(border_edges.bottom, |this| this.border_b_1())
                     .border_color(cx.theme().border)
                     .bg(cx.theme().tokens.background)
             })
@@ -227,6 +249,11 @@ impl RenderOnce for Toggle {
             })
             .refine_style(&self.style)
             .children(self.children)
+            // Keyboard focus must be visible on its own: in a segmented group
+            // the focused item is otherwise indistinguishable from the rest.
+            .when(focus_visible, |this| {
+                focus_style(this, FocusLine::Edge, window, cx)
+            })
             .map(|this| self.tooltip.apply(this))
     }
 }
@@ -335,7 +362,7 @@ impl Styled for ToggleGroup {
 }
 
 impl RenderOnce for ToggleGroup {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let disabled = self.disabled;
         let single = self.single;
         let items_len = self.items.len();
@@ -350,6 +377,7 @@ impl RenderOnce for ToggleGroup {
             .axis(Axis::Horizontal)
             .child(
                 crate::h_flex()
+                    .flex_row_dir(cx)
                     .items_center()
                     .when(!self.segmented, |this| this.gap_2())
                     .refine_style(&self.style)
@@ -725,6 +753,9 @@ mod tests {
             }
         });
         let draw = |cx: &mut VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        // The pointer starts at the window origin, over the first item; GPUI
+        // Fast notes that hover when it paints, so rest it below the group.
+        cx.simulate_mouse_move(point(px(30.), px(100.)), None, Modifiers::default());
         draw(cx);
         assert_eq!(color.get(), Some(foreground));
 
@@ -744,6 +775,82 @@ mod tests {
         cx.simulate_click(point(px(90.), px(16.)), Modifiers::default());
         draw(cx);
         assert_eq!(color.get(), Some(foreground));
+    }
+
+    #[cfg(feature = "test-support")]
+    struct NamingHarness;
+
+    #[cfg(feature = "test-support")]
+    impl Render for NamingHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            ToggleGroup::new("names")
+                .segmented()
+                .child(Toggle::new("labelled").label("Bold"))
+                .child(
+                    Toggle::new("described")
+                        .label("Italic")
+                        .tooltip("Italic (Ctrl+I)"),
+                )
+                .child(
+                    Toggle::new("icon-only")
+                        .icon(IconName::Check)
+                        .tooltip("Underline"),
+                )
+        }
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn the_label_names_the_toggle_and_the_tooltip_falls_back(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| NamingHarness);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, _| {
+            let find = |id: &'static str| {
+                gpui_base::test_support::find(window, &[], &ElementId::from(id))
+                    .expect("the toggle is observed")
+            };
+            assert_eq!(find("labelled").label(), Some("Bold"));
+            let described = find("described");
+            assert_eq!(described.label(), Some("Italic"));
+            assert_eq!(described.description(), Some("Italic (Ctrl+I)"));
+            assert_eq!(find("icon-only").label(), Some("Underline"));
+        });
+    }
+
+    struct FocusHarness;
+
+    impl Render for FocusHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            ToggleGroup::new("focus")
+                .segmented()
+                .child(Toggle::new("one").label("One").w(px(60.)))
+                .child(Toggle::new("two").label("Two").w(px(60.)))
+        }
+    }
+
+    #[gpui::test]
+    fn keyboard_focus_in_a_group_draws_a_focus_line(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| FocusHarness);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("focus-ring").is_none());
+
+        // Pointer-style focus draws nothing, as with Button.
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("focus-ring").is_none());
+
+        // Keyboard focus draws the line on the focused item only.
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let ring = cx
+            .debug_bounds("focus-ring")
+            .expect("a keyboard-focused toggle must show focus");
+        // The ring surrounds the second item only (it may sit just outside it).
+        assert!(ring.origin.x > px(50.), "{ring:?}");
+        assert!(ring.size.width < px(80.), "{ring:?}");
     }
 
     #[test]

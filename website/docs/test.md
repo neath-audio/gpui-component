@@ -146,7 +146,7 @@ observation adds no layout container:
 | Menu | Item label and selection, menu focus scope and submenu bounds |
 | Notification | Alert role and bounds; close button uses normal Button observation |
 | Progress / ProgressCircle | Progress indicator role and label; numeric accessibility values are not exposed by `ElementSnapshot::value()` |
-| TitleBar | `title-bar` and `window-controls` bounds; caption buttons (`minimize`, `maximize` or `restore`, `close`) only where the title bar draws them |
+| TitleBar | `title-bar`, trailing `window-controls`, and optional leading `window-controls-start` bounds; caption buttons (`minimize`, `maximize` or `restore`, `close`) only where the title bar draws them |
 | Dock | Area/group/content bounds and focus scopes; tabs retain native selection |
 
 Use constructor IDs where available. Input and Select accept `.id("name")`;
@@ -502,8 +502,9 @@ The separate `input_focus` target exercises focus callbacks after window updates
 These cases do not establish full OS IME, accessibility action, system clipboard
 or pixel correctness; use the corresponding platform checks for those boundaries.
 
-Views that open dialogs, sheets or notifications through `WindowExt` need a `Root`
-as the window's root view. `Root` always renders all three overlay layers above
+Views that open dialogs, sheets or notifications through `WindowExt`, or that show
+component tooltips (`tooltip(...)` on Button, Switch and others), need a `Root`
+as the window's root view. Without it, those tooltips are never drawn. `Root` always renders all three overlay layers above
 application content, including cached views. No manual layer mounting is needed.
 
 Use `within` for repeated controls. A Sheet's `"sheet"` host scope contains its

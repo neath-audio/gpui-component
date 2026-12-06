@@ -43,7 +43,7 @@ use super::{
 
 pub use super::node::{
     BlockNode, BlockState, CodeBlock, ColumnumnAlign as ColumnAlign, ImageNode, InlineNode,
-    LinkMark, Paragraph, Span, Table, TextMark,
+    LinkMark, Paragraph, Span, Table, TextMark, TextScript,
 };
 
 /// Parses Markdown with the parser [`TextView`](super::TextView) uses,
@@ -841,13 +841,6 @@ mod tests {
         out: Geometries,
         /// Replaces `collect_leaf_geometry` with a custom sink.
         sink: Option<Rc<dyn EditorSink>>,
-    }
-
-    impl IntoElement for Probe {
-        type Element = Self;
-        fn into_element(self) -> Self::Element {
-            self
-        }
     }
 
     impl Element for Probe {

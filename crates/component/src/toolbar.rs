@@ -5,7 +5,7 @@ use gpui::{
 };
 use smallvec::SmallVec;
 
-use gpui_base::{Toolbar as BaseToolbar, ToolbarGroup as BaseToolbarGroup};
+use gpui_base::{LogicalStyledExt as _, Toolbar as BaseToolbar, ToolbarGroup as BaseToolbarGroup};
 
 use crate::{Sizable, Size, StyleSized as _, StyledExt as _};
 
@@ -247,7 +247,7 @@ impl RenderOnce for Toolbar {
 
         BaseToolbar::new(self.id)
             .disabled(self.disabled)
-            .flex()
+            .flex_row_dir(cx)
             .items_center()
             .flex_shrink_0()
             .map(|this| match size {

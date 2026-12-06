@@ -106,6 +106,18 @@ SidebarMenuItem::new("Projects")
     })
 ```
 
+### Keyboard Navigation
+
+Each `SidebarMenu` with enabled items has one Tab stop for its rows. Use Up and Down to move between visible, enabled items, or Home and End to jump to either end. Enter and Space run the focused item's click handler.
+
+Right opens a submenu or moves to its first enabled child. Left closes an open submenu or moves to the parent. The horizontal keys reverse in a right-to-left layout. Tab and Shift+Tab continue through the window's focus order.
+
+A menu remembers the focused item by its position. When items can be inserted or reordered, give each item a stable `id`, so the focus and an open submenu stay on the item:
+
+```rust
+SidebarMenuItem::new(account.name.clone()).id(account.id)
+```
+
 ### Multiple Groups
 
 ```rust
@@ -134,6 +146,28 @@ Sidebar::new()
                     .child(SidebarMenuItem::new("General").icon(IconName::Settings))
                     .child(SidebarMenuItem::new("Users").icon(IconName::Users))
             )
+    )
+```
+
+### Group Header Actions
+
+Use `suffix` to put content at the end of a group's header, such as a button that adds an item to the group. The label shortens to make room for it, and it is hidden with the label while the sidebar is collapsed.
+
+```rust
+SidebarGroup::new("Projects")
+    .suffix(|_, _| {
+        Button::new("new-project")
+            .ghost()
+            .xsmall()
+            .icon(IconName::Plus)
+            .tooltip("New Project")
+            .on_click(|_, _, _| {
+                // Create a project
+            })
+    })
+    .child(
+        SidebarMenu::new()
+            .child(SidebarMenuItem::new("Design Engineering").icon(IconName::Frame))
     )
 ```
 

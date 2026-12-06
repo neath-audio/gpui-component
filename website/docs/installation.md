@@ -39,7 +39,7 @@ sudo apt install -y gcc g++ clang libfontconfig-dev libwayland-dev \
 
 ## Rust and Cargo
 
-Install Rust and Cargo with the [official Rust installer](https://rust-lang.org/tools/install/). Use Rust 1.92 or later for this repository's current locked dependency graph: its Linux GPUI platform dependency includes `oo7 0.6.0`, which declares Rust 1.92 as its minimum. Then check the tools in the same terminal that will build the app:
+Install Rust and Cargo with the [official Rust installer](https://rust-lang.org/tools/install/). Use Rust 1.100 or later for this repository's current locked dependency graph: `gpui-pre-macros` {{gpui_pre_version}} calls `str::trim_prefix`, which became stable in Rust 1.100, so older toolchains fail with `E0658`. Then check the tools in the same terminal that will build the app:
 
 ```sh
 rustc --version
@@ -55,6 +55,14 @@ gpui-kit = "{{gpui_kit_version}}"
 ```
 
 The `{{gpui_kit_version}}` requirement selects a compatible Kit release. Kit's default features include the styled components and default icon assets. It brings in matching GPUI crates, so an application using this setup does not need to list GPUI separately. `use gpui_kit::*;` imports GPUI's re-exported API; the layers are reachable as `gpui_kit::component`, `gpui_kit::base`, `gpui_kit::assets`, and `gpui_kit::platform`.
+
+### Wayland-only Linux builds
+
+Linux builds include Wayland and X11 by default. To build for Wayland only while keeping the styled components and icons, use this dependency. The resulting app can start without `libxkbcommon-x11`. If you already disable default features and need X11, add `"x11"` to your feature list. Cargo combines features across dependencies, so another crate can enable X11 for the same build.
+
+```toml
+gpui-kit = { version = "{{gpui_kit_version}}", default-features = false, features = ["component", "assets"] }
+```
 
 ### Optional GPUI Fast backend
 

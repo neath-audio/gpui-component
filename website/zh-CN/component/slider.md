@@ -10,7 +10,7 @@ Slider 用于在给定范围内选择数值，支持单值和区间选择、横�
 ## 导入
 
 ```rust
-use gpui_kit::component::slider::{Slider, SliderState, SliderEvent, SliderValue};
+use gpui_kit::component::slider::{Slider, SliderState, SliderEvent, SliderValue, ValueMapping};
 ```
 
 ## 用法
@@ -135,6 +135,16 @@ let percent_slider = cx.new(|_| {
 });
 ```
 
+如果要在状态创建后修改范围，例如进度条要等播放开始后才知道媒体时长，可以在状态上调用 `set_min`、`set_max` 和 `set_step`：
+
+```rust
+seek_state.update(cx, |state, cx| {
+    state.set_max(length.as_secs_f32(), window, cx);
+});
+```
+
+滑块会移到当前值在新范围中的位置。超出新范围的值保持不变，滑块停在离它较近的一端。使用 `ValueMapping::Logarithmic` 时，每次调用后 `min` 都必须小于 `max`：范围上移时先设置 `max`，下移时先设置 `min`。
+
 ### 禁用状态
 
 ```rust
@@ -160,14 +170,14 @@ Slider::new(&slider_state)
     .rounded(px(4.))
 ```
 
-### Scale
+### 映射
 
-Slider 支持两种比例模式：
+Slider 支持两种内置映射：
 
-- `Linear`
-- `Logarithmic`
+- `ValueMapping::Linear`
+- `ValueMapping::Logarithmic`
 
-对数比例适合跨度很大的取值范围，可以让较小数值获得更细的控制精度。
+对数映射适合跨度很大的取值范围，可以让较小数值获得更细的控制精度。
 
 ```rust
 let log_slider = cx.new(|_| {
@@ -176,7 +186,7 @@ let log_slider = cx.new(|_| {
         .max(1000.0)
         .default_value(10.0)
         .step(1.0)
-        .scale(SliderScale::Logarithmic)
+        .mapping(ValueMapping::Logarithmic)
 });
 ```
 

@@ -17,8 +17,8 @@ use gpui::{
 };
 
 use crate::{
-    ElementExt as _, Placement, ResizablePanelEvent, ResizableState, ResizeHandleContext,
-    h_resizable, resizable::PANEL_MIN_SIZE, resizable_panel, v_resizable,
+    ElementExt as _, LogicalStyledExt as _, Placement, ResizablePanelEvent, ResizableState,
+    ResizeHandleContext, h_resizable, resizable::PANEL_MIN_SIZE, resizable_panel, v_resizable,
 };
 
 use super::{
@@ -920,7 +920,10 @@ impl DockArea {
     /// measurement while its untouched siblings kept file-era numbers, so the
     /// written ratio would match neither the file nor the screen. Reading the
     /// measurement for every slot of a split writes one internally consistent
-    /// set, which is what the old `StackPanel::dump` did.
+    /// set, which is what the old `StackPanel::dump` did. While a panel of a
+    /// split is hidden, the measurement of its siblings is stretched over its
+    /// space, so the split reports their preferred sizes instead
+    /// ([`ResizableState::layout_sizes`]).
     pub fn dump(&self, cx: &App) -> DockAreaState {
         let source = LivePanels::new(&self.panels, cx);
 
@@ -958,7 +961,7 @@ impl DockArea {
         let measured = self
             .splits
             .get(&node.id())
-            .map(|cached| cached.entity.read(cx).sizes().clone())
+            .map(|cached| cached.entity.read(cx).layout_sizes())
             .unwrap_or_default();
 
         let NodeKind::Split {
@@ -1348,7 +1351,8 @@ impl DockArea {
         let min_size = pane.dock.min_size();
         let dock = self.dock_context(placement, &pane.dock);
         let collapsed_extent = self.renderer.collapsed_dock_extent(&dock, window, cx);
-        let sizing = DockSizing::new(placement)
+        // Sizing reads the pointer against the edge the dock physically sits on.
+        let sizing = DockSizing::new(placement.physical(crate::LayoutDirection::global(cx)))
             .with_area_bounds(self.bounds)
             .with_opposite_dock_size(opposite.unwrap_or(px(0.)))
             .with_min_size(min_size);
@@ -1598,8 +1602,8 @@ impl Render for DockArea {
             .relative()
             .size_full()
             .overflow_hidden()
-            .flex()
-            .flex_row()
+            // Left dock on the start edge: the right edge in RTL.
+            .flex_row_dir(cx)
             .on_prepaint(move |bounds, _, cx| {
                 area.update(cx, |area, _| area.bounds = bounds);
             })
@@ -1911,6 +1915,12 @@ impl DockContext {
     }
 }
 
+/// What a closed bottom dock keeps by default, so its tab bar stays
+/// clickable. See [`DockAreaRenderer::closed_dock_extent`]. A
+/// closed side dock keeps nothing: there is no tab bar left to click at zero
+/// width, and reopening it is the application's to offer.
+pub const CLOSED_BOTTOM_STRIP: Pixels = px(29.);
+
 /// How much room a dock asks for along its own axis.
 fn dock_extent(dock: &DockContext, collapsed_extent: Pixels) -> Pixels {
     match dock.is_open() {
@@ -2000,6 +2010,20 @@ pub trait DockAreaRenderer: 'static {
         None
     }
 
+    /// How much a closed dock keeps along its own axis.
+    ///
+    /// The default keeps [`CLOSED_BOTTOM_STRIP`] for the bottom dock, so its
+    /// tab bar stays clickable to reopen it, and nothing for a side dock. A
+    /// skin whose application offers its own toggle can return `px(0.)` for
+    /// the bottom dock too. The value also sets where a dragged bottom dock
+    /// snaps shut.
+    fn closed_dock_extent(&self, placement: DockPlacement) -> Pixels {
+        match placement {
+            DockPlacement::Bottom => CLOSED_BOTTOM_STRIP,
+            _ => px(0.),
+        }
+    }
+
     /// One dock's chrome around its content: the title strip, the collapse
     /// affordance, and the resize handle.
     ///
@@ -2058,19 +2082,22 @@ pub trait DockAreaRenderer: 'static {
         div().size_full().child(view).into_any_element()
     }
 
-    /// The chrome a closed dock keeps along its own axis.
+    /// The chrome a closed dock keeps along its own axis, for a renderer
+    /// that has to read the dock or the application to answer.
     ///
     /// Base owns the structural frame around that chrome, but cannot derive
     /// its extent from an element before layout. A renderer that leaves an
-    /// interactive tab or title strip supplies its height or width here; a
-    /// renderer with no closed-dock chrome keeps the zero default.
+    /// interactive tab or title strip supplies its height or width here. The
+    /// default is [`Self::closed_dock_extent`], which answers from the
+    /// placement alone.
     fn collapsed_dock_extent(
         &self,
         dock: &DockContext,
         window: &mut Window,
         cx: &mut App,
     ) -> Pixels {
-        px(0.)
+        let _ = (window, cx);
+        self.closed_dock_extent(dock.placement())
     }
 
     /// The stand-in for a panel this build cannot construct — one whose
