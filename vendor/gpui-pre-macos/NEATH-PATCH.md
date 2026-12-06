@@ -1,12 +1,12 @@
 # gpui-pre-macos Neath patch
 
-Published package: `gpui-pre-macos` 0.3.12 from crates.io, GPUI Kit's republish of
+Published package: `gpui-pre-macos` 0.3.15 from crates.io, GPUI Kit's republish of
 Zed's `gpui_macos` crate.
 
 - Upstream repository: https://github.com/zed-industries/zed
-- Upstream commit: `d2a4fb6ded` (the snapshot named in the package description)
+- Upstream commit: `a36d485` (the snapshot named in the package description)
 - Upstream directory: `crates/gpui_macos`
-- Published crate SHA-256: `2de7d3f4ad51ac387e822495db363fcc1188d349793365731d054444c4cb06ee`
+- Published crate SHA-256: `2549aa2c7e494f6ddf9338c2773756aab7dc1770b3c13cb7e017a48c9e240d70`
 - Changed files: `src/window.rs`
 - License: Apache-2.0 (upstream's); the published license file is kept.
 

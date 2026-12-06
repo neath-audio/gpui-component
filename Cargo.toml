@@ -205,8 +205,8 @@ consts = "consts"
 [workspace.metadata.cargo-machete]
 ignored = ["log", "anyhow", "serde"]
 
-# GPUI with Neath's changes (backdrop blur, native file drag-out,
-# `FocusHandle::is_rendered`). Each crate's `NEATH-PATCH.md` records the
+# GPUI with Neath's changes (backdrop blur, native file drag-out, group
+# drag-over hitboxes). Each crate's `NEATH-PATCH.md` records the
 # published source it was taken from. `crates/component/src/material.rs` needs
 # the blur, so the fork does not build on the unpatched snapshot. Applications
 # patch the same four crates from this repository at the rev they pin.

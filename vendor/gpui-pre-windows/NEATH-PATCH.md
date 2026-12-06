@@ -1,12 +1,12 @@
 # gpui-pre-windows Neath patch
 
-Published package: `gpui-pre-windows` 0.3.12 from crates.io, GPUI Kit's republish of
+Published package: `gpui-pre-windows` 0.3.15 from crates.io, GPUI Kit's republish of
 Zed's `gpui_windows` crate.
 
 - Upstream repository: https://github.com/zed-industries/zed
-- Upstream commit: `d2a4fb6ded` (the snapshot named in the package description)
+- Upstream commit: `a36d485` (the snapshot named in the package description)
 - Upstream directory: `crates/gpui_windows`
-- Published crate SHA-256: `7201762420222d5b5ce5bdf0056996199212a3349bfb2457a3a0238c688681f3`
+- Published crate SHA-256: `b0613af77cece0b3ed9086a77a4f799010ff9f0ce2be32766e5eea738a7c1858`
 - Changed files: `src/window.rs`
 - License: Apache-2.0 (upstream's); the published license file is kept.
 
