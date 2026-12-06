@@ -29,7 +29,7 @@ use crate::{
 /// ## Imperative API (using WindowExt)
 ///
 /// ```ignore
-/// use gpui_component::{AlertDialog, alert::AlertVariant};
+/// use gpui_neath::{AlertDialog, alert::AlertVariant};
 ///
 /// // Using WindowExt trait
 /// window.open_alert_dialog(cx, |alert, _, _| {
@@ -43,7 +43,7 @@ use crate::{
 /// ## Declarative API (using trigger and content)
 ///
 /// ```ignore
-/// use gpui_component::{AlertDialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter};
+/// use gpui_neath::{AlertDialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter};
 ///
 /// AlertDialog::new(cx)
 ///     .trigger(Button::new("delete").label("Delete"))

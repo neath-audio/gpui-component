@@ -2,7 +2,7 @@
 //!
 //! Primitives deliberately avoid presentation styles. Layout, positioning,
 //! colors, sizing, and motion belong to applications or the
-//! `gpui-component` façade.
+//! `gpui-neath` façade.
 
 #[cfg(not(any(feature = "gpui-pre", feature = "gpui-fast")))]
 compile_error!(
@@ -121,7 +121,7 @@ pub use dialog::{
     DialogPopup, DialogTitle, DialogTrigger,
 };
 pub use element_ext::ElementExt;
-// Shared with `gpui-component`'s rows (menu items, command palette); not a
+// Shared with `gpui-neath`'s rows (menu items, command palette); not a
 // public API.
 #[doc(hidden)]
 pub use a11y_disabled::A11yDisabledExt;
