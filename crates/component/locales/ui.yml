@@ -319,6 +319,7 @@ Dock:
 ColorPicker:
   Spectrum:
     en: Spectrum
+    ja: "スペクトラム"
     pt-BR: "Espectro"
     ru: "Спектр"
     zh-CN: 光谱
@@ -327,6 +328,7 @@ ColorPicker:
     it: Spettro
   Plane:
     en: Saturation and lightness
+    ja: "彩度と明度"
     pt-BR: "Saturação e luminosidade"
     ru: "Насыщенность и светлота"
     zh-CN: 饱和度和亮度
@@ -335,6 +337,7 @@ ColorPicker:
     it: Saturazione e luminosità
   Hex:
     en: Hex color
+    ja: "16進数カラー"
     pt-BR: "Cor hexadecimal"
     ru: "Шестнадцатеричный цвет"
     zh-CN: 十六进制颜色
@@ -343,6 +346,7 @@ ColorPicker:
     it: Colore esadecimale
   Apply:
     en: Apply
+    ja: "適用"
     pt-BR: "Aplicar"
     ru: "Применить"
     zh-CN: 应用
@@ -611,6 +615,7 @@ Settings:
     it: Resetta Tutto
   Configure:
     en: Configure
+    ja: "設定"
     pt-BR: "Configurar"
     ru: "Настроить"
     zh-CN: 配置
@@ -619,6 +624,7 @@ Settings:
     it: Configura
   Back:
     en: Back
+    ja: "戻る"
     pt-BR: "Voltar"
     ru: "Назад"
     zh-CN: 返回
@@ -702,6 +708,7 @@ Table:
     zh-TW: 依 %{column} 排序
   SortPriority:
     en: "Sort by %{column}, priority %{priority}"
+    ja: "%{column}で並べ替え、優先度 %{priority}"
     zh-CN: "按 %{column} 排序，优先级 %{priority}"
     zh-HK: "按 %{column} 排序，優先級 %{priority}"
 Chart:
