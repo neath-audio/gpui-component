@@ -344,6 +344,7 @@ impl SettingsStory {
                                 )
                                 .default_value(default_settings.line_height),
                             )
+                            .id("line-height")
                             .description(
                                 "Adjust the line height for better readability between 8 and 32.",
                             )
@@ -483,6 +484,7 @@ impl SettingsStory {
                             )
                             .default_value(default_settings.auto_update),
                         )
+                        .id("auto-update")
                         .description("Automatically download and install updates.")
                         .disabled(disabled),
                         SettingItem::sub_page(
@@ -621,6 +623,26 @@ impl Render for SettingsStory {
                                         cx,
                                     )
                                 })
+                            })),
+                    )
+                    .child(
+                        Button::new("reveal-line-height")
+                            .small()
+                            .outline()
+                            .label("Reveal Line Height")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings
+                                    .update(cx, |state, cx| state.reveal_item("line-height", cx))
+                            })),
+                    )
+                    .child(
+                        Button::new("reveal-auto-update")
+                            .small()
+                            .outline()
+                            .label("Reveal Auto Update")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings
+                                    .update(cx, |state, cx| state.reveal_item("auto-update", cx))
                             })),
                     )
                     .child(

@@ -114,6 +114,7 @@ impl From<SharedString> for BreadcrumbItem {
 
 impl RenderOnce for BreadcrumbItem {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let aria_label = self.label.clone();
         // Keep the tooltip target at the label's width even when the item fills
         // a row. Flex also anchors the tooltip's measurement canvas at the
         // label's origin; a block target places it after the text line.
@@ -138,6 +139,7 @@ impl RenderOnce for BreadcrumbItem {
                 Role::ListItem
             })
             .flex()
+            .aria_label(aria_label)
             .when_some(self.debug_selector, |this, selector| {
                 this.debug_selector(selector)
             })
@@ -226,6 +228,12 @@ impl RenderOnce for Breadcrumb {
         }
 
         h_flex()
+            // A breadcrumb is a navigation aid, so assistive technology
+            // should reach it as a navigation landmark rather than an
+            // anonymous row of links and list items. A role needs a stateful
+            // element, so give the row an id as well.
+            .id("breadcrumb")
+            .role(Role::Navigation)
             .flex_row_dir(cx)
             .gap_1p5()
             .text_ui(cx)
@@ -281,5 +289,35 @@ mod tests {
         for (disabled, node) in nodes.iter() {
             assert_eq!(node.is_disabled(), *disabled, "disabled {disabled}");
         }
+    }
+
+    #[gpui::test]
+    fn a_breadcrumb_is_a_navigation_landmark(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let element = Breadcrumb::new()
+                .child("Home")
+                .child("Documents")
+                .render(window, cx)
+                .into_element();
+
+            assert_eq!(element.a11y_role(), Some(Role::Navigation));
+        });
+    }
+
+    #[gpui::test]
+    fn a_breadcrumb_item_exposes_its_label(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| crate::init(cx));
+        let window = cx.add_empty_window();
+        window.update(|window, cx| {
+            let mut node = gpui::accesskit::Node::new(Role::Unknown);
+            BreadcrumbItem::new("Documents")
+                .render(window, cx)
+                .into_element()
+                .write_a11y_info(&mut node);
+
+            assert_eq!(node.label(), Some("Documents"));
+        });
     }
 }

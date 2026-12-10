@@ -1,19 +1,23 @@
 use std::{collections::HashMap, ops::Range, rc::Rc};
 
 use crate::{
-    Collapsible, Icon, IconName, Sizable, Size, StyledExt,
+    ActiveTheme as _, Collapsible, Icon, IconName, Sizable, Size, StyledExt,
     empty::{Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle},
     group_box::GroupBoxVariant,
     h_resizable,
     input::{Escape, Input, InputEvent, InputState},
     resizable_panel,
-    setting::{SettingPage, SettingsNavigation, page::PageState},
+    setting::{
+        SettingPage, SettingsNavigation,
+        page::PageState,
+        reveal::{self, HIGHLIGHT_MAX_HOLD, ItemLocation, ItemReveal, PendingReveal, RevealedItem},
+    },
     sidebar::{Sidebar, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem},
 };
 use gpui::{
     AnyElement, App, AppContext as _, Axis, Context, ElementId, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, SharedString,
-    StyleRefinement, Styled, Subscription, Window, container_query, div,
+    StyleRefinement, Styled, Subscription, Task, Window, container_query, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use rust_i18n::t;
@@ -186,8 +190,9 @@ impl Settings {
         self
     }
 
-    /// Use a [`SettingsState`] owned by the application, to select a page or
-    /// search from outside the settings and to read the page on display.
+    /// Use a [`SettingsState`] owned by the application, to select a page,
+    /// reveal an item or search from outside the settings, and to read the
+    /// page on display.
     ///
     /// Without it, the settings keep their own state. With it,
     /// [`Settings::search_input`] and [`Settings::navigation`] are not used:
@@ -198,20 +203,32 @@ impl Settings {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_active_page(
         &self,
         state: &Entity<SettingsState>,
+        page_ix: usize,
+        query: &SharedString,
         filter: &SettingsFilter,
+        reveal: Option<&ItemReveal>,
         options: &RenderOptions,
         window: &mut Window,
         cx: &mut App,
     ) -> gpui::AnyElement {
-        let page_ix = state.read(cx).selected_index.page_ix;
         if let Some(page) = self.pages.get(page_ix)
             && !filter.groups[page_ix].is_empty()
         {
             return page
-                .render(page_ix, &filter.groups[page_ix], state, options, window, cx)
+                .render(
+                    page_ix,
+                    &filter.groups[page_ix],
+                    state,
+                    query,
+                    reveal,
+                    options,
+                    window,
+                    cx,
+                )
                 .into_any_element();
         }
 
@@ -224,6 +241,44 @@ impl Settings {
         }
 
         div().into_any_element()
+    }
+
+    /// Find the item of a [`SettingsState::reveal_item`] request, for this
+    /// frame to draw its page, and carry the request out after the frame:
+    /// drawing only reads the state.
+    fn pending_reveal(
+        &self,
+        state: &Entity<SettingsState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<PendingReveal> {
+        let id = state.read(cx).reveal_request.clone()?;
+        let Some(location) = ItemLocation::find(&self.pages, &id) else {
+            window.defer(cx, {
+                let state = state.clone();
+                move |_, cx| state.update(cx, |state, _| state.drop_reveal_request(&id))
+            });
+            return None;
+        };
+
+        let state_ref = state.read(cx);
+        let query = state_ref.search_input.read(cx).value();
+        let pending = PendingReveal::new(
+            &self.pages,
+            id,
+            location,
+            &query,
+            state_ref.revealed.as_ref(),
+            cx,
+        );
+        window.defer(cx, {
+            let state = state.clone();
+            let pending = pending.clone();
+            move |window, cx| {
+                state.update(cx, |state, cx| state.carry_out_reveal(pending, window, cx))
+            }
+        });
+        Some(pending)
     }
 
     fn render_no_results() -> impl IntoElement {
@@ -242,11 +297,12 @@ impl Settings {
     fn render_sidebar(
         &self,
         state: &Entity<SettingsState>,
+        selected_index: SelectIndex,
+        unfold_page: Option<usize>,
         filter: &SettingsFilter,
         _: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        let selected_index = state.read(cx).selected_index;
         let search_input = state.read(cx).search_input.clone();
         let searching = !search_input.read(cx).value().is_empty();
         let size = self.size;
@@ -279,8 +335,9 @@ impl Settings {
                     .is_none_or(|visible| visible(cx));
             let is_page_active = selected_index.page_ix == page_ix
                 && (selected_index.group_ix.is_none() || groups.len() == 1 || !show_groups);
-            // Going to a page opens its groups; clicking the title of
-            // the page on display again folds or unfolds them.
+            // Going to a page opens its groups, by a click or from the
+            // state; clicking the title of the page on display again folds
+            // or unfolds them.
             let is_page_shown = selected_index.page_ix == page_ix;
             SidebarMenuItem::new(page.title.clone())
                 .text_size(size.control_text_size(cx))
@@ -290,6 +347,7 @@ impl Settings {
                 .default_open(
                     page.default_open || (is_page_shown && selected_index.group_ix.is_some()),
                 )
+                .request_open(unfold_page == Some(page_ix))
                 .active(is_page_active)
                 .on_click(select(SelectIndex {
                     page_ix,
@@ -513,8 +571,9 @@ impl SettingsFilter {
 /// The state of a [`Settings`]: the page on display and the search.
 ///
 /// Create one to control the settings from outside, such as opening them at
-/// a page from a menu or searching them from a command, and hand it to
-/// [`Settings::state`]. Its focus handle is the search box's.
+/// a page from a menu, at an item from a link, or searching them from a
+/// command, and hand it to [`Settings::state`]. Its focus handle is the
+/// search box's.
 pub struct SettingsState {
     pub(super) selected_index: SelectIndex,
     /// If set, defer scrolling to this group index after rendering.
@@ -529,6 +588,18 @@ pub struct SettingsState {
     // Keep page scroll state across sidebar excursions and nested page content.
     // This belongs to the Settings instance, not a frame-local rendered group.
     pub(super) pages: HashMap<usize, PageState>,
+    /// An item to reveal, looked up by the next render, which has the pages.
+    pub(super) reveal_request: Option<ElementId>,
+    pub(super) revealed: Option<RevealedItem>,
+    reveal_generation: usize,
+    /// The page the sidebar last showed as selected, `None` before the first
+    /// frame.
+    sidebar_page_ix: Option<usize>,
+    /// Holds the tint, then fades it. A timer rather than a delayed
+    /// `Sequence` step, which would draw every frame of the hold.
+    _highlight_task: Option<Task<()>>,
+    /// Set while the tint waits for its window to be active to start the hold.
+    _window_activation: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -595,6 +666,12 @@ impl SettingsState {
             selected_index,
             deferred_scroll_group_ix: None,
             pages: HashMap::new(),
+            reveal_request: None,
+            revealed: None,
+            reveal_generation: 0,
+            sidebar_page_ix: None,
+            _highlight_task: None,
+            _window_activation: None,
             _subscriptions,
         }
     }
@@ -617,6 +694,115 @@ impl SettingsState {
         self.deferred_scroll_group_ix = index.group_ix;
         self.navigation
             .update(cx, |navigation, cx| navigation.clear(cx));
+        cx.notify();
+    }
+
+    /// Show the item with the given [id](crate::setting::SettingItem::id):
+    /// select its page, scroll the item into view and tint it.
+    ///
+    /// The request is carried out after the settings next render, so it can
+    /// be made as soon as the state is created. A search that hides the item
+    /// is cleared. Keyboard focus stays where it is; assistive technology
+    /// announces the item instead.
+    ///
+    /// The tint holds until the user presses a key, clicks or scrolls in the
+    /// settings, or for at most 10 seconds once the window is active, then
+    /// fades.
+    ///
+    /// Revealing is best effort: an id that no item has is ignored, and a
+    /// later request replaces one that has not been carried out yet.
+    pub fn reveal_item(&mut self, id: impl Into<ElementId>, cx: &mut Context<Self>) {
+        self.reveal_request = Some(id.into());
+        cx.notify();
+    }
+
+    pub(super) fn drop_reveal_request(&mut self, id: &ElementId) {
+        if self.reveal_request.as_ref() == Some(id) {
+            self.reveal_request = None;
+        }
+    }
+
+    /// Show the page a frame found the item on, and tint the item.
+    pub(super) fn carry_out_reveal(
+        &mut self,
+        pending: PendingReveal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reveal_request.as_ref() != Some(&pending.id) {
+            return;
+        }
+        self.reveal_request = None;
+        if pending.clear_query {
+            self.search_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        // Sub-pages belong to the page they opened over.
+        if pending.selected_index.page_ix != self.selected_index.page_ix {
+            self.navigation.update(cx, |nav, cx| nav.clear(cx));
+        }
+        self.selected_index = pending.selected_index;
+        self.deferred_scroll_group_ix = None;
+        self.reveal_generation += 1;
+        self.revealed = Some(RevealedItem {
+            id: pending.id,
+            announcement: pending.announcement,
+            generation: self.reveal_generation,
+            fading: false,
+            highlight: pending.highlight,
+        });
+        self.hold_highlight(window, cx);
+        cx.notify();
+    }
+
+    /// Whether the sidebar unfolds the page of `selected` in this frame: the
+    /// selection moved to another page, however it moved, or the first frame
+    /// marks a group of the page. A page the user folds stays folded until then.
+    fn unfolds_in_sidebar(&mut self, selected: SelectIndex) -> bool {
+        let unfold = match self.sidebar_page_ix {
+            Some(page_ix) => page_ix != selected.page_ix,
+            None => selected.group_ix.is_some(),
+        };
+        self.sidebar_page_ix = Some(selected.page_ix);
+        unfold
+    }
+
+    /// Keep the tint while the window is inactive, and from when it is
+    /// active, for at most [`HIGHLIGHT_MAX_HOLD`].
+    fn hold_highlight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._highlight_task = None;
+        if !window.is_window_active() {
+            self._window_activation =
+                Some(cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.hold_highlight(window, cx);
+                    }
+                }));
+            return;
+        }
+
+        self._window_activation = None;
+        self._highlight_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HIGHLIGHT_MAX_HOLD).await;
+            _ = this.update(cx, |this, cx| this.fade_highlight(cx));
+        }));
+    }
+
+    /// Fade the tint out, then forget the item.
+    pub(super) fn fade_highlight(&mut self, cx: &mut Context<Self>) {
+        let Some(revealed) = self.revealed.as_mut().filter(|revealed| !revealed.fading) else {
+            return;
+        };
+        revealed.fading = true;
+        self._window_activation = None;
+        let fade = cx.theme().motion.duration_slow;
+        self._highlight_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(fade).await;
+            _ = this.update(cx, |this, cx| {
+                this.revealed = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -769,6 +955,8 @@ impl RenderOnce for Settings {
             }),
         };
 
+        let pending = self.pending_reveal(&state, window, cx);
+
         // The placeholder is localized when the state is created, and rebuilding
         // the state would lose the selected page, so follow a runtime locale
         // change here. `set_placeholder` notifies, so only write on a change.
@@ -780,9 +968,18 @@ impl RenderOnce for Settings {
             });
         }
 
-        let mut query = search_input.read(cx).value();
+        // A frame that finds a revealed item draws what carrying it out will
+        // leave: its page, with a search that hides it cleared.
+        let mut query = match &pending {
+            Some(pending) if pending.clear_query => SharedString::default(),
+            _ => search_input.read(cx).value(),
+        };
         let mut filter = SettingsFilter::new(&self.pages, &query, cx);
-        let previous = state.read(cx).selected_index;
+        let previous = pending
+            .as_ref()
+            .map_or(state.read(cx).selected_index, |pending| {
+                pending.selected_index
+            });
         let mut selected = filter.selected_index(previous);
         let navigation = state.read(cx).navigation.clone();
         let (depth, guarded) = {
@@ -790,7 +987,12 @@ impl RenderOnce for Settings {
             (navigation.depth(), navigation.has_leave_guard())
         };
         let bypass = state.read(cx).leave_bypass;
-        if selected.page_ix != previous.page_ix && depth > 0 && guarded && !bypass {
+        if pending.is_none()
+            && selected.page_ix != previous.page_ix
+            && depth > 0
+            && guarded
+            && !bypass
+        {
             // The query would leave the open sub-page: ask first, and meanwhile keep showing
             // what the last accepted query showed.
             let held = state.read(cx).last_query.clone();
@@ -822,13 +1024,13 @@ impl RenderOnce for Settings {
             query = state.read(cx).last_query.clone();
             filter = SettingsFilter::new(&self.pages, &query, cx);
             selected = filter.selected_index(previous);
-        } else {
+        } else if pending.is_none() {
             state.update(cx, |state, _| {
                 state.last_query = query.clone();
                 state.leave_bypass = false;
             });
         }
-        if selected != previous {
+        if pending.is_none() && selected != previous {
             state.update(cx, |state, cx| {
                 // Sub-pages belong to the page they opened over.
                 if selected.page_ix != state.selected_index.page_ix {
@@ -844,12 +1046,27 @@ impl RenderOnce for Settings {
                 move |_, cx| state.update(cx, |_, cx| cx.notify())
             });
         }
+
+        let revealed = state.read(cx).revealed.clone();
+        let reveal = match &pending {
+            Some(pending) => Some(ItemReveal::pending(pending)),
+            None => revealed.as_ref().map(ItemReveal::revealed),
+        };
+        let holding = pending.is_none() && revealed.as_ref().is_some_and(|item| !item.fading);
+        // Only read through the accessibility tree, so skipped without
+        // assistive technology (tests read it through test support).
+        let announcement =
+            revealed.filter(|_| window.is_a11y_active() || cfg!(feature = "test-support"));
+
         let options = RenderOptions::new()
             .with_size(self.size)
             .with_group_variant(self.group_variant);
         let sidebar_size_range = self.sidebar_size_range.clone();
+        let unfold_page = state
+            .update(cx, |state, _| state.unfolds_in_sidebar(selected))
+            .then_some(selected.page_ix);
         let sidebar = self
-            .render_sidebar(&state, &filter, window, cx)
+            .render_sidebar(&state, selected, unfold_page, &filter, window, cx)
             .into_any_element();
         let sidebar = match &self.sidebar_container {
             Some(container) => container(sidebar, window, cx),
@@ -859,13 +1076,23 @@ impl RenderOnce for Settings {
         let sidebar_width = self.sidebar_width;
         let page_container = self.page_container.clone();
         // The query sits inside the container, so it measures the page itself.
+        let wrapper_state = state.clone();
         let page = container_query(move |size, window, cx| {
             let options = options.with_layout(if size.width <= STACKED_LAYOUT_MAX_WIDTH {
                 Axis::Vertical
             } else {
                 Axis::Horizontal
             });
-            self.render_active_page(&state, &filter, &options, window, cx)
+            self.render_active_page(
+                &state,
+                selected.page_ix,
+                &query,
+                &filter,
+                reveal.as_ref(),
+                &options,
+                window,
+                cx,
+            )
         })
         .into_any_element();
         let page = match page_container {
@@ -873,14 +1100,29 @@ impl RenderOnce for Settings {
             None => page,
         };
 
-        h_resizable(id)
+        div()
+            .relative()
+            .size_full()
+            .when(holding, |this| {
+                this.capture_key_down({
+                    let state = wrapper_state.clone();
+                    move |_, _, cx| state.update(cx, |state, cx| state.fade_highlight(cx))
+                })
+                .child(reveal::interaction_listener(&wrapper_state))
+            })
             .child(
-                resizable_panel()
-                    .size(sidebar_width)
-                    .size_range(sidebar_size_range)
-                    .child(sidebar),
+                h_resizable(id)
+                    .child(
+                        resizable_panel()
+                            .size(sidebar_width)
+                            .size_range(sidebar_size_range)
+                            .child(sidebar),
+                    )
+                    .child(resizable_panel().child(page)),
             )
-            .child(resizable_panel().child(page))
+            .when_some(announcement, |this, revealed| {
+                this.child(reveal::announcement(&revealed))
+            })
     }
 }
 

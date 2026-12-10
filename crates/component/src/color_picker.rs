@@ -646,6 +646,7 @@ impl RenderOnce for ColorPicker {
             })
             .child(
                 Popover::new("popover")
+                    .anchor(self.anchor)
                     .open(open)
                     .anchor(self.anchor)
                     .w(rems(18.5))

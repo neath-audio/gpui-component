@@ -6,6 +6,7 @@ use std::ops::Deref;
 use std::sync::LazyLock;
 
 pub mod checkerboard;
+mod beyond_window;
 mod component_traits;
 mod element_ext;
 pub mod material;

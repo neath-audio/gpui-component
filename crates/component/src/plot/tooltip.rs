@@ -9,6 +9,7 @@ pub use gpui_base::plot::{PlotHover, TooltipState};
 use gpui_base::plot::{hover_progress, is_hover_entering, pointer_spring};
 
 use crate::ThemeStyled as _;
+use crate::beyond_window::ExtendBeyondWindow as _;
 use crate::{ActiveTheme, Colorize, Material, MaterialDepth, StyledExt, h_flex, v_flex};
 
 /// The spring ids a tooltip glides its crosshair with, within the plot's scope.
@@ -124,7 +125,7 @@ impl CrossLine {
     /// solid band fills a `thickness`-wide strip centered on the data point.
     fn line(&self, vertical: bool, cx: &App) -> Div {
         let color = if self.dashed {
-            cx.theme().border.mix(cx.theme().foreground, 0.8)
+            cx.theme().border.mix(cx.theme().foreground, 0.2)
         } else {
             cx.theme().foreground.opacity(0.08)
         };
@@ -584,9 +585,9 @@ impl RenderOnce for Tooltip {
                         .into_any_element();
                 }
 
-                // Default min width only applies when the caller hasn't set one, so a
-                // custom `min_w` isn't clobbered here.
-                let min_w_unset = this.style().min_size.width.is_none();
+                    // Default min width only applies when the caller hasn't set one, so a
+                    // custom `min_w` isn't clobbered here.
+                    let min_w_unset = this.style().min_size.width.is_none();
 
                 // The box hugs the cursor, flipping toward the center near each edge so it
                 // never overflows the near side.
@@ -614,7 +615,7 @@ impl RenderOnce for Tooltip {
                 Material::new("plot-tooltip-material", MaterialDepth::Overlay, surface)
                     .corner_radii(Corners::all(cx.theme().radius))
                     .into_any_element()
-            })))
+            })).extend_beyond_window(cx))
     }
 }
 

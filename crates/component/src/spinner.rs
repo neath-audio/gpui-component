@@ -4,7 +4,7 @@ use gpui::{
     PathBuilder, Pixels, Point, RenderOnce, Styled as _, Transformation, Window, canvas, div,
     ease_in_out, percentage, point, prelude::FluentBuilder as _, px, rems,
 };
-use instant::Duration;
+use std::time::Duration;
 
 /// How a [`Spinner`] draws its activity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

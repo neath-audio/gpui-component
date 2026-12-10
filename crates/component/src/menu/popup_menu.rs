@@ -1,6 +1,7 @@
 use crate::ThemeStyled as _;
 use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use crate::actions::{SelectLeft, SelectRight};
+use crate::beyond_window::ExtendBeyondWindow as _;
 use crate::menu::menu_item::MenuItemElement;
 use crate::scroll::ScrollableElement;
 use crate::{ActiveTheme, ElementExt, Icon, IconName, Sizable as _, h_flex, v_flex};
@@ -8,10 +9,11 @@ use crate::{
     Material, MaterialDepth, Side, Size, StyledExt, global_state::UiGlobalState, kbd::Kbd,
 };
 use gpui::{
-    Action, Anchor, AnyElement, App, AppContext, Bounds, Context, Corners, DismissEvent, Edges,
-    Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Pixels, Rems, Render, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, deferred, div,
+    Action, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, Context, Corners,
+    DismissEvent, Edges, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Rems, Render, Role,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored,
+    canvas, deferred, div,
     prelude::FluentBuilder, px, rems,
 };
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
@@ -293,6 +295,13 @@ impl PopupMenuItem {
         matches!(self, PopupMenuItem::Separator)
     }
 
+    /// Whether the row is a menu item for accessibility. Separators and group
+    /// labels are presentational, so they are not counted in the item set.
+    #[inline]
+    fn is_menu_item(&self) -> bool {
+        !matches!(self, PopupMenuItem::Separator | PopupMenuItem::Label(_))
+    }
+
     fn has_left_icon(&self, check_side: Side) -> bool {
         match self {
             PopupMenuItem::Item { icon, checked, .. } => {
@@ -365,8 +374,8 @@ pub struct PopupMenu {
     scroll_to_checked_frames: u8,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
-    // This will update on render
-    submenu_anchor: (Anchor, Pixels),
+    /// The side of its parent menu this submenu is on, as last drawn.
+    side: Side,
 
     /// Paint priority for this menu layer. The top-level menu starts at 1 and
     /// each nested submenu increments it, so deeper levels are always drawn on
@@ -413,7 +422,7 @@ impl PopupMenu {
             external_link_icon: true,
             size: Size::default(),
             menu_bg: None,
-            submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
+            side: Side::Right,
             priority: gpui_base::POPUP_PRIORITY,
             _subscriptions: vec![],
         }
@@ -1144,13 +1153,13 @@ impl PopupMenu {
     }
 
     fn select_left(&mut self, _: &SelectLeft, window: &mut Window, cx: &mut Context<Self>) {
-        let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
+        let handled = if self.submenu_side(cx).is_right() {
             self._unselect_submenu(window, cx)
         } else {
             self._select_submenu(window, cx)
         };
 
-        if self.parent_side(cx).is_left() {
+        if self.parent_side().is_left() {
             self._focus_parent_menu(window, cx);
         }
 
@@ -1165,13 +1174,13 @@ impl PopupMenu {
     }
 
     fn select_right(&mut self, _: &SelectRight, window: &mut Window, cx: &mut Context<Self>) {
-        let handled = if matches!(self.submenu_anchor.0, Anchor::TopLeft | Anchor::BottomLeft) {
+        let handled = if self.submenu_side(cx).is_right() {
             self._select_submenu(window, cx)
         } else {
             self._unselect_submenu(window, cx)
         };
 
-        if self.parent_side(cx).is_right() {
+        if self.parent_side().is_right() {
             self._focus_parent_menu(window, cx);
         }
 
@@ -1232,21 +1241,19 @@ impl PopupMenu {
         });
     }
 
-    fn parent_side(&self, cx: &App) -> Side {
-        let Some(parent) = self.parent_menu.as_ref() else {
-            return Side::Left;
-        };
-
-        let Some(parent) = parent.upgrade() else {
-            return Side::Left;
-        };
-
-        match parent.read(cx).submenu_anchor.0 {
-            Anchor::TopLeft | Anchor::BottomLeft => Side::Left,
-            Anchor::TopRight | Anchor::BottomRight => Side::Right,
-            // Center anchors are not used for submenu positioning, but we must cover them.
-            _ => Side::Left,
+    /// The side of this submenu its parent menu is on.
+    fn parent_side(&self) -> Side {
+        if self.parent_menu.is_some() && self.side.is_left() {
+            Side::Right
+        } else {
+            Side::Left
         }
+    }
+
+    /// The side of this menu its open submenu is on.
+    fn submenu_side(&self, cx: &App) -> Side {
+        self.active_submenu()
+            .map_or(Side::Right, |menu| menu.read(cx).side)
     }
 
     /// Cancel/ESC action handler. Closes any active submenu first, then
@@ -1380,44 +1387,6 @@ impl PopupMenu {
         Some(item_icon(icon))
     }
 
-    /// Calculate the anchor corner and left offset for child submenu
-    fn update_submenu_menu_anchor(&mut self, window: &Window, cx: &App) {
-        let bounds = self.bounds;
-        // The submenu's width is the one it was last drawn at, or this
-        // menu's own until it has been drawn.
-        let submenu_width = self
-            .selected_index
-            .and_then(|ix| match self.menu_items.get(ix) {
-                Some(PopupMenuItem::Submenu { menu, .. }) => Some(menu.read(cx).bounds.size.width),
-                _ => None,
-            })
-            .filter(|width| *width > Pixels::ZERO)
-            .unwrap_or(bounds.size.width);
-        let rem_size = window.rem_size();
-        // A submenu opens on the end side: right in LTR, left in RTL, and
-        // flips only when it would run past the window on that side.
-        let open_left = if LayoutDirection::global(cx).is_rtl() {
-            bounds.left() - submenu_width >= Pixels::ZERO
-        } else {
-            bounds.right() + submenu_width > window.viewport_size().width
-        };
-        let (anchor, left) = if open_left {
-            (Anchor::TopRight, -rems(1.).to_pixels(rem_size))
-        } else {
-            (
-                Anchor::TopLeft,
-                bounds.size.width - rems(0.5).to_pixels(rem_size),
-            )
-        };
-
-        let is_bottom_pos = bounds.origin.y + bounds.size.height > window.bounds().size.height;
-        self.submenu_anchor = if is_bottom_pos {
-            (anchor.other_side_along(gpui::Axis::Vertical), left)
-        } else {
-            (anchor, left)
-        };
-    }
-
     fn render_item(
         &self,
         ix: usize,
@@ -1441,6 +1410,7 @@ impl PopupMenu {
         const ICON_GAP: Rems = rems(0.375);
 
         let is_submenu = matches!(item, PopupMenuItem::Submenu { .. });
+        let clickable = item.is_clickable();
 
         let item_height = self.size.list_row_height();
         let compact = matches!(self.size, Size::XSmall | Size::Small);
@@ -1464,7 +1434,9 @@ impl PopupMenu {
             .items_center()
             .selected(selected)
             .on_hover(cx.listener(move |this, hovered, window, cx| {
-                if *hovered {
+                // A disabled row is not an interaction target: selecting it
+                // would open its submenu and let the arrow keys enter it.
+                if *hovered && clickable {
                     // Pointing elsewhere closes the open submenu; take back
                     // the focus the keyboard may have moved into it.
                     if this.selected_index != Some(ix)
@@ -1505,22 +1477,26 @@ impl PopupMenu {
                 .border_b(px(1.))
                 .border_color(cx.theme().divider)
                 .disabled(true),
-            PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
-                h_flex()
-                    .flex_row_dir(cx)
-                    .cursor_default()
-                    .items_center()
-                    // Group headings share the menu text role. Weight and
-                    // color distinguish them from actions in the existing
-                    // 24px minimum-height row.
-                    .min_h(rems(1.5))
-                    .text_size(menu_text)
-                    .font_medium()
-                    .text_color(cx.theme().muted_foreground)
-                    .gap_x(ICON_GAP)
-                    .children(Self::render_icon(has_left_icon, false, None, window, cx))
-                    .child(div().flex_1().child(label.clone())),
-            ),
+            PopupMenuItem::Label(label) => this
+                .presentational()
+                .disabled(true)
+                .cursor_default()
+                .child(
+                    h_flex()
+                        .flex_row_dir(cx)
+                        .cursor_default()
+                        .items_center()
+                        // Group headings share the menu text role. Weight and
+                        // color distinguish them from actions in the existing
+                        // 24px minimum-height row.
+                        .min_h(rems(1.5))
+                        .text_size(menu_text)
+                        .font_medium()
+                        .text_color(cx.theme().muted_foreground)
+                        .gap_x(ICON_GAP)
+                        .children(Self::render_icon(has_left_icon, false, None, window, cx))
+                        .child(div().flex_1().child(label.clone())),
+                ),
             PopupMenuItem::ElementItem {
                 render,
                 icon,
@@ -1693,27 +1669,46 @@ impl PopupMenu {
                         ),
                 )
                 .when(selected, |this| {
-                    this.child({
-                        let (anchor, left) = self.submenu_anchor;
-                        let is_bottom_pos =
-                            matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight);
-                        deferred(
-                            anchored()
-                                .anchor(anchor)
-                                .child(
-                                    div()
-                                        .id("submenu")
-                                        .test_support()
-                                        .occlude()
-                                        .when(is_bottom_pos, |this| this.bottom_0())
-                                        .when(!is_bottom_pos, |this| this.top_neg_1())
-                                        .left(left)
-                                        .child(menu.clone()),
+                    let menu = menu.clone();
+                    let priority = self.priority + 1;
+                    let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
+                    // Built once the item is placed and attached to it, with no
+                    // offset: a platform that places popups itself flips it
+                    // around the item, onto the menu's other side.
+                    this.child(
+                        canvas(
+                            move |item, window, cx| {
+                                let mut submenu = deferred(
+                                    anchored()
+                                        .attach(submenu_target(item, window.rem_size()), corner)
+                                        .anchor(anchor)
+                                        .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
+                                        .child(
+                                            div()
+                                                .id("submenu")
+                                                .test_support()
+                                                .occlude()
+                                                .child(menu),
+                                        ),
                                 )
-                                .snap_to_window_with_margin(Edges::all(EDGE_PADDING)),
+                                .with_priority(priority)
+                                .extend_beyond_window(cx)
+                                .into_any_element();
+                                submenu.prepaint_as_root(
+                                    item.origin,
+                                    AvailableSpace::min_size(),
+                                    window,
+                                    cx,
+                                );
+                                submenu
+                            },
+                            |_, mut submenu, window, cx| submenu.paint(window, cx),
                         )
-                        .with_priority(self.priority + 1)
-                    })
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                 }),
         }
     }
@@ -1746,8 +1741,6 @@ fn danger_text_color(danger: bool, disabled: bool, theme: &crate::Theme) -> Opti
 
 impl Render for PopupMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_submenu_menu_anchor(window, cx);
-
         // Submenus attached via the public `item()` + `PopupMenuItem::submenu()`
         // path (from contexts that only have the menu value, e.g. a table
         // delegate's `context_menu`) have no parent wired at construction time.
@@ -1773,12 +1766,12 @@ impl Render for PopupMenu {
 
         let view = cx.entity();
         let items_count = self.menu_items.len();
-        // Separators stay out of the accessibility tree, so the items are
-        // numbered without them.
+        // Separators and group labels stay out of the accessibility tree, so
+        // the items are numbered without them.
         let set_size = self
             .menu_items
             .iter()
-            .filter(|item| !item.is_separator())
+            .filter(|item| item.is_menu_item())
             .count();
         let mut position = 0;
 
@@ -1852,12 +1845,12 @@ impl Render for PopupMenu {
                             // Ignore last separator
                             .filter(|(ix, item)| !(*ix + 1 == items_count && item.is_separator()))
                             .map(|(ix, item)| {
-                                let is_separator = item.is_separator();
-                                if !is_separator {
+                                let is_menu_item = item.is_menu_item();
+                                if is_menu_item {
                                     position += 1;
                                 }
                                 self.render_item(ix, item, options, window, cx)
-                                    .when(!is_separator, |this| {
+                                    .when(is_menu_item, |this| {
                                         this.position_in_set(position, set_size)
                                     })
                             }),
@@ -1868,17 +1861,9 @@ impl Render for PopupMenu {
             // and leave a menu that fits scrollable by its own padding.
             .on_prepaint(move |bounds, _, cx| {
                 view.update(cx, |menu, cx| {
-                    let width_changed = menu.bounds.size.width != bounds.size.width;
                     menu.bounds = bounds;
-                    // A parent anchors its submenu by the submenu's width.
-                    if width_changed {
-                        if let Some(parent) = menu
-                            .parent_menu
-                            .as_ref()
-                            .and_then(|parent| parent.upgrade())
-                        {
-                            parent.update(cx, |_, cx| cx.notify());
-                        }
+                    if let Some(parent) = menu.parent_menu.as_ref().and_then(|p| p.upgrade()) {
+                        menu.side = side_of(bounds, parent.read(cx).bounds);
                     }
                 });
                 UiGlobalState::global_mut(cx).update_menu_bounds(view.entity_id(), bounds);
@@ -1893,6 +1878,39 @@ impl Render for PopupMenu {
             surface,
         )
         .corner_radii(Corners::all(cx.theme().radius))
+    }
+}
+
+/// The corner of its item a submenu is attached at and its own corner put
+/// there: on the item's end side, which `anchored` flips where it does not fit.
+fn submenu_attachment(rtl: bool) -> (Anchor, Anchor) {
+    if rtl {
+        (Anchor::TopLeft, Anchor::TopRight)
+    } else {
+        (Anchor::TopRight, Anchor::TopLeft)
+    }
+}
+
+/// What a submenu is attached to: its item, grown by the menu's padding and
+/// the gap to the submenu across, and by the submenu's padding up, so that its
+/// first item lines up with this one on either side.
+fn submenu_target(item: Bounds<Pixels>, rem_size: Pixels) -> Bounds<Pixels> {
+    let across = rems(0.5).to_pixels(rem_size);
+    let up = rems(0.25).to_pixels(rem_size);
+    item.extend(Edges {
+        top: up,
+        right: across,
+        bottom: up,
+        left: across,
+    })
+}
+
+/// The side of `parent` a submenu drawn at `bounds` is on.
+fn side_of(bounds: Bounds<Pixels>, parent: Bounds<Pixels>) -> Side {
+    if bounds.center().x < parent.center().x {
+        Side::Left
+    } else {
+        Side::Right
     }
 }
 
@@ -2140,6 +2158,18 @@ mod tests {
     }
 
     #[gpui::test]
+    fn only_actionable_rows_are_menu_items(cx: &mut gpui::TestAppContext) {
+        let submenu = cx.update(|cx| cx.new(|cx| PopupMenu::new(cx)));
+
+        assert!(PopupMenuItem::new("Fast").is_menu_item());
+        assert!(PopupMenuItem::new("Off").disabled(true).is_menu_item());
+        assert!(PopupMenuItem::submenu("More", submenu).is_menu_item());
+        assert!(PopupMenuItem::element(|_, _| div()).is_menu_item());
+        assert!(!PopupMenuItem::label("Recommended").is_menu_item());
+        assert!(!PopupMenuItem::separator().is_menu_item());
+    }
+
+    #[gpui::test]
     fn danger_items_use_theme_danger_color_only_when_actionable(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (danger, muted) = cx.update(|cx| (cx.theme().danger, cx.theme().muted_foreground));
@@ -2237,6 +2267,172 @@ mod tests {
         });
     }
 
+    /// A 230px wide menu at x 150 with "Settings" hovered, its submenu open,
+    /// in a room that ends `room_right`: past the window with GPUI Fast, at
+    /// the window's edge on the default backend. Only the frames the platform
+    /// would deliver are drawn, no other input.
+    fn open_submenu(
+        cx: &mut gpui::TestAppContext,
+        room_right: f32,
+    ) -> (
+        Entity<PopupMenu>,
+        Entity<PopupMenu>,
+        &mut gpui::VisualTestContext,
+    ) {
+        use gpui::{WindowBounds, WindowOptions, point, size};
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+            shown: bool,
+        }
+
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().when(self.shown, |this| {
+                    this.child(
+                        deferred(
+                            anchored()
+                                .position(point(px(150.), px(20.)))
+                                .child(self.menu.clone()),
+                        )
+                        .extend_beyond_window(cx),
+                    )
+                })
+            }
+        }
+
+        let window_width = if cfg!(feature = "gpui-fast") {
+            400.
+        } else {
+            room_right
+        };
+        cx.update(crate::init);
+        let window = cx.update(|cx| {
+            cx.open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                        Point::default(),
+                        size(px(window_width), px(300.)),
+                    ))),
+                    ..Default::default()
+                },
+                {
+                    move |window, cx| {
+                        let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+                            menu.min_w(px(230.))
+                                .item(PopupMenuItem::new("About"))
+                                .submenu("Settings", window, cx, |menu, _, _| {
+                                    menu.item(PopupMenuItem::new("Info"))
+                                })
+                        });
+                        cx.new(|_| MenuHost { menu, shown: false })
+                    }
+                },
+            )
+        });
+        let window = cx.foreground_executor().block_test(window).unwrap();
+        let menu = window.read_with(cx, |host, _| host.menu.clone()).unwrap();
+        let cx = gpui::VisualTestContext::from_window(window.into(), cx).into_mut();
+        #[cfg(feature = "gpui-fast")]
+        cx.update(|window, _| {
+            window.simulate_popup_room(Some(Bounds::from_corners(
+                point(px(0.), px(-500.)),
+                point(px(room_right), px(800.)),
+            )))
+        });
+        window
+            .update(cx, |host, _, cx| {
+                host.shown = true;
+                cx.notify();
+            })
+            .unwrap();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        menu.update(cx, |menu, cx| {
+            menu.selected_index = Some(1);
+            cx.notify();
+        });
+        for _ in 0..3 {
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+        }
+        let submenu = menu
+            .read_with(cx, |menu, _| menu.active_submenu())
+            .expect("the submenu is open");
+        (menu, submenu, cx)
+    }
+
+    /// With room for the submenu but not for its parent's width on the
+    /// right, it opens on the right from its first frame, 4px from the parent.
+    #[gpui::test]
+    fn a_submenu_opens_on_the_side_with_room_for_it(cx: &mut gpui::TestAppContext) {
+        let (menu, submenu, cx) = open_submenu(cx, 540.);
+        let parent = menu.read_with(cx, |menu, _| menu.bounds);
+        let (bounds, side) = submenu.read_with(cx, |menu, _| (menu.bounds, menu.side));
+
+        assert_eq!(parent.right(), px(380.));
+        assert!(bounds.size.width < px(160.), "{bounds:?}");
+        assert_eq!(
+            bounds.left(),
+            parent.right() + px(4.),
+            "{parent:?} {bounds:?}"
+        );
+        assert_eq!(side, Side::Right);
+    }
+
+    /// Without room on the right, the submenu opens on the left, 4px from the
+    /// parent, and the arrow keys follow it: Left enters it, Right leaves it.
+    #[gpui::test]
+    fn a_submenu_without_room_on_the_right_opens_on_the_left(cx: &mut gpui::TestAppContext) {
+        let (menu, submenu, cx) = open_submenu(cx, 430.);
+        let parent = menu.read_with(cx, |menu, _| menu.bounds);
+        let (bounds, side) = submenu.read_with(cx, |menu, _| (menu.bounds, menu.side));
+
+        assert_eq!(
+            bounds.right(),
+            parent.left() - px(4.),
+            "{parent:?} {bounds:?}"
+        );
+        assert_eq!(side, Side::Left);
+
+        let focused = |menu: &Entity<PopupMenu>, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| menu.read(cx).focus_handle.is_focused(window))
+        };
+        cx.update(|window, cx| {
+            let handle = menu.read(cx).focus_handle.clone();
+            handle.focus(window, cx);
+        });
+        cx.dispatch_action(SelectLeft);
+        assert!(focused(&submenu, cx), "Left enters the submenu");
+        cx.dispatch_action(SelectRight);
+        assert!(focused(&menu, cx), "Right goes back to its parent");
+    }
+
+    #[test]
+    fn test_submenu_placement() {
+        use gpui::{point, size};
+
+        assert_eq!(
+            submenu_attachment(false),
+            (Anchor::TopRight, Anchor::TopLeft)
+        );
+        assert_eq!(
+            submenu_attachment(true),
+            (Anchor::TopLeft, Anchor::TopRight)
+        );
+
+        let item = Bounds::new(point(px(104.), px(50.)), size(px(182.), px(26.)));
+        assert_eq!(
+            submenu_target(item, px(16.)),
+            Bounds::from_corners(point(px(96.), px(46.)), point(px(294.), px(80.)))
+        );
+
+        let parent = Bounds::new(point(px(100.), px(20.)), size(px(190.), px(260.)));
+        let right = Bounds::new(point(px(294.), px(46.)), size(px(128.), px(134.)));
+        let left = Bounds::new(point(px(-32.), px(46.)), size(px(128.), px(134.)));
+        assert_eq!(side_of(right, parent), Side::Right);
+        assert_eq!(side_of(left, parent), Side::Left);
+    }
+
     #[gpui::test]
     fn long_submenu_labels_stay_within_max_width(cx: &mut gpui::TestAppContext) {
         struct MenuHost {
@@ -2278,5 +2474,76 @@ mod tests {
             "a long submenu label should truncate to a single line instead of wrapping (height: {:?})",
             menu_bounds.size.height
         );
+    }
+
+    /// Hovering a disabled submenu row must not select it: a selected row
+    /// draws its submenu and lets the arrow keys enter it, so a disabled one
+    /// would open and take focus like an enabled one.
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn a_disabled_submenu_does_not_open_on_hover(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, ElementId, Render};
+        use gpui_base::test_support::find;
+
+        struct MenuHost {
+            menu: Entity<PopupMenu>,
+        }
+
+        impl Render for MenuHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex().items_start().child(self.menu.clone())
+            }
+        }
+
+        cx.update(crate::init);
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let menu = PopupMenu::build(window, cx, |menu, window, cx| {
+                let submenu = PopupMenu::build(window, cx, |menu, _, _| {
+                    menu.item(PopupMenuItem::new("Child"))
+                });
+                menu.item(PopupMenuItem::new("One"))
+                    .item(PopupMenuItem::submenu("Disabled", submenu).disabled(true))
+                    .item(PopupMenuItem::new("Two"))
+            });
+            MenuHost { menu }
+        });
+        let menu = host.read_with(cx, |host, _| host.menu.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (disabled_row, enabled_row) = cx.update(|window, _| {
+            let bounds = |ix: usize| {
+                find(window, &[], &ElementId::from(ix))
+                    .unwrap_or_else(|| panic!("missing menu row {ix}"))
+                    .bounds()
+            };
+            (bounds(1), bounds(0))
+        });
+
+        cx.simulate_mouse_move(disabled_row.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(
+                menu.selected_index, None,
+                "hover must not select a disabled row"
+            );
+            assert!(menu.active_submenu().is_none());
+        });
+        cx.update(|window, _| {
+            assert!(
+                find(window, &[], &"submenu".into()).is_none(),
+                "a disabled submenu row must not open its submenu"
+            );
+        });
+
+        // The same hover on an enabled row selects it, so the check above is
+        // not passing because hover never reached the menu at all.
+        cx.simulate_mouse_move(enabled_row.center(), None, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        menu.read_with(cx, |menu, _| {
+            assert_eq!(menu.selected_index, Some(0), "hover selects an enabled row");
+        });
     }
 }

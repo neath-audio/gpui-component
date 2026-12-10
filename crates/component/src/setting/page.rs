@@ -14,7 +14,12 @@ use crate::{
     h_flex,
     label::Label,
     scroll::ScrollableElement,
-    setting::{RenderOptions, SettingGroup, settings::SettingsState, sub_page},
+    setting::{
+        RenderOptions, SettingGroup,
+        reveal::{ItemMark, ItemReveal, RevealProbe},
+        settings::SettingsState,
+        sub_page,
+    },
     v_flex,
 };
 
@@ -190,17 +195,83 @@ impl SettingPage {
             .find(|&ix| self.groups[ix].title.is_some())
     }
 
+    /// Scroll to an item [`SettingsState::reveal_item`] put on this page, and
+    /// return whether the page scrolled. The frame that finds the item
+    /// scrolls to its group, which often shows the item with its group's
+    /// title, and measures it; when it does not show, the next frame brings
+    /// it to the top.
+    fn scroll_to_revealed_item(
+        &self,
+        ix: usize,
+        group_indices: &[usize],
+        reveal: Option<&ItemReveal>,
+        state: &Entity<SettingsState>,
+        list_state: &ListState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let location = reveal
+            .and_then(|reveal| reveal.scroll_to)
+            .filter(|location| location.page_ix == ix);
+        let Some(location) = location else {
+            let has_probe = state
+                .read(cx)
+                .pages
+                .get(&ix)
+                .is_some_and(|page| page.reveal_probe.is_some());
+            if !has_probe {
+                return false;
+            }
+            let Some(probe) = state.update(cx, |state, _| {
+                state
+                    .pages
+                    .get_mut(&ix)
+                    .and_then(|page| page.reveal_probe.take())
+            }) else {
+                return false;
+            };
+            // As far from the top as the page pads its groups.
+            let Some(scroll_top) = probe.scroll_top(list_state, window.rem_size()) else {
+                return false;
+            };
+            list_state.scroll_to(scroll_top);
+            return true;
+        };
+
+        let Some(visible_ix) = group_indices
+            .iter()
+            .position(|&group_ix| group_ix == location.group_ix)
+        else {
+            return false;
+        };
+        list_state.scroll_to(ListOffset {
+            item_ix: visible_ix,
+            offset_in_item: px(0.),
+        });
+        state.update(cx, |state, _| {
+            if let Some(page) = state.pages.get_mut(&ix) {
+                page.reveal_probe = Some(RevealProbe::new(visible_ix));
+            }
+        });
+        window.request_animation_frame();
+        true
+    }
+
+    /// Draw the page, filtered by `query`: the search box's text, or what a
+    /// reveal is about to leave in it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn render(
         &self,
         ix: usize,
         group_indices: &[usize],
         state: &Entity<SettingsState>,
+        query: &SharedString,
+        reveal: Option<&ItemReveal>,
         options: &RenderOptions,
         window: &mut Window,
         cx: &mut App,
     ) -> impl IntoElement {
-        let search_input = state.read(cx).search_input.clone();
-        let query = search_input.read(cx).value();
+        let query = query.clone();
         let groups = group_indices
             .iter()
             .map(|&ix| (ix, self.groups[ix].clone()))
@@ -217,6 +288,7 @@ impl SettingPage {
                 groups: group_indices.to_vec(),
                 scroll_top: ListOffset::default(),
                 scrolled_programmatically: false,
+                reveal_probe: None,
             });
             let changed = page.query != query || page.groups != group_indices;
             if changed {
@@ -247,9 +319,12 @@ impl SettingPage {
             });
         }
 
+        let revealed_scroll =
+            self.scroll_to_revealed_item(ix, group_indices, reveal, state, &list_state, window, cx);
+
         // Follow the scroll position in the sidebar, like a table of contents.
         let scroll_top = list_state.logical_scroll_top();
-        let programmatic = changed || scroll_group_ix.is_some();
+        let programmatic = changed || scroll_group_ix.is_some() || revealed_scroll;
         let scrolled = state.update(cx, |state, _| {
             let page = state.pages.get_mut(&ix).expect("page state inserted above");
             let scrolled =
@@ -364,6 +439,16 @@ impl SettingPage {
                         list(list_state.clone(), {
                             let query = query.clone();
                             let options = *options;
+                            let mark = reveal.map(|reveal| {
+                                ItemMark::new(
+                                    reveal,
+                                    state
+                                        .read(cx)
+                                        .pages
+                                        .get(&ix)
+                                        .and_then(|page| page.reveal_probe.as_ref()),
+                                )
+                            });
                             move |visible_ix, window, cx| {
                                 let (group_ix, group) = groups[visible_ix].clone();
                                 // Keep horizontal padding inside the list's clip bounds
@@ -375,6 +460,7 @@ impl SettingPage {
                                         &query,
                                         &options.with_page_ix(ix).with_group_ix(group_ix),
                                         &navigation,
+                                        mark.as_ref(),
                                         window,
                                         cx,
                                     ))
@@ -398,4 +484,6 @@ pub(super) struct PageState {
     /// Set when the page scrolls itself, so the clamping applied by the next
     /// layout is not mistaken for the user moving through the page.
     scrolled_programmatically: bool,
+    /// Set for the frame after one that scrolled to a revealed item's group.
+    reveal_probe: Option<RevealProbe>,
 }
