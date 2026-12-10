@@ -631,7 +631,7 @@ mod material_tests {
         });
         cx.run_until_parked();
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
         canceled
     }
 

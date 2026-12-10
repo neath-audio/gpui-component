@@ -3,8 +3,7 @@ pub use crate::sizing::{Sizable, Size, StyleSized};
 use gpui::{
     App, Bounds, BoxShadow, Corners, Edges, FocusHandle, Hsla, InteractiveElement as _,
     IntoElement, ParentElement, Pixels, Refineable as _, Style, StyleRefinement, Styled, Window,
-    canvas, div, hsla,
-    prelude::FluentBuilder as _, px,
+    canvas, div, hsla, prelude::FluentBuilder as _, px,
 };
 pub use gpui_base::{FocusableExt, RoleOverride, StyledExt, box_shadow, h_flex, v_flex};
 use std::{cell::RefCell, rc::Rc};

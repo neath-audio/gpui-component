@@ -237,7 +237,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         assert!(cx.debug_bounds("hover-card-surface-content").is_some());
         assert!(cx.debug_bounds("hover-card-trigger").is_some());

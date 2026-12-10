@@ -4038,8 +4038,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast"
 version = "0.1.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0000afd34f9b52f967d3a77ccc6d9c6316b7c8478c3630e4ed6afe4df2633ad3"
 dependencies = [
  "accesskit 0.24.1",
  "anyhow",
@@ -4213,8 +4211,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-macos"
 version = "0.1.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6179f1452b46e61bb81ea4d865293ff32f32b4e92b3f174864581cc56990f5bc"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_macos",
@@ -4360,8 +4356,6 @@ dependencies = [
 [[package]]
 name = "gpui-fast-windows"
 version = "0.1.22"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9acec2e0b37a3f2368cec3570173e5f70d645d6ac7cd7d5aa4f9bdc88b833878"
 dependencies = [
  "accesskit 0.24.1",
  "accesskit_windows",

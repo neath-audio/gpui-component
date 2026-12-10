@@ -324,18 +324,20 @@ fn setup_in_root(
         cx.set_reduce_motion(true);
     });
     let initial = initial.into();
-    let (window, view) = cx.update(|cx| {
-        let mut probe = None;
-        let window = cx
-            .open_window(Default::default(), |window, cx| {
+    let probe_slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let window = cx.update(|cx| {
+        cx.open_window(Default::default(), {
+            let probe_slot = probe_slot.clone();
+            move |window, cx| {
                 window.activate_window();
                 let view = cx.new(|cx| Probe::new(initial, configure, window, cx));
-                probe = Some(view.clone());
+                *probe_slot.borrow_mut() = Some(view.clone());
                 cx.new(|cx| Root::new(view, window, cx))
-            })
-            .unwrap();
-        (window, probe.unwrap())
+            }
+        })
     });
+    let window = cx.foreground_executor().block_test(window).unwrap();
+    let view = probe_slot.take().unwrap();
     let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.simulate_resize(size(px(700.), px(600.)));
     draw(&mut visual);

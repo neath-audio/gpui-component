@@ -1,6 +1,4 @@
 use crate::common;
-use gpui_kit::test::{TestQueryExt, TestSupportExt, TestWindowExt};
-use gpui_kit::{AppContext, Context, Entity, TestAppContext, Window, div, prelude::*, px, size};
 use gpui_component::{
     Disableable, TitleBar,
     button::{Button, DropdownButton},
@@ -9,6 +7,8 @@ use gpui_component::{
     popover::Popover,
     progress::{Progress, ProgressCircle},
 };
+use gpui_kit::test::{TestQueryExt, TestSupportExt, TestWindowExt};
+use gpui_kit::{AppContext, Context, Entity, TestAppContext, Window, div, prelude::*, px, size};
 
 struct Controls {
     input: Entity<InputState>,

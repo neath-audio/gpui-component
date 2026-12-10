@@ -408,7 +408,7 @@ mod tests {
             });
         });
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         assert!(cx.debug_bounds("sheet-surface-content").is_some());
         assert!(cx.update(|window, cx| window.has_active_sheet(cx)));

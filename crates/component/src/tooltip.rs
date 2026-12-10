@@ -1282,7 +1282,7 @@ mod material_tests {
         let (_, cx) = cx.add_window_view(|_, _| Tooltip::new("Custom").rounded(px(23.)));
 
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         let material = take_painted_materials()
             .into_iter()

@@ -1195,7 +1195,9 @@ mod measurement_tests {
                 list.update(cx, |list, cx| {
                     // Seed the row cache as a first render would.
                     list.prepare_items_if_needed(window, cx);
-                    assert_eq!(list.rows_cache.len(), 5);
+                    // Three rows and the section's footer slot: a section
+                    // without a header gets no header slot here.
+                    assert_eq!(list.rows_cache.len(), 4);
 
                     // A search with no results leaves nothing selected, even
                     // though the previous rows are still in the cache.

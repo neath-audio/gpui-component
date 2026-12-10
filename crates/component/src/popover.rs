@@ -1090,7 +1090,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|_, _| ChildOwnedSurfaceHarness);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         assert!(cx.debug_bounds("owned-child-surface").is_some());
         let materials = take_painted_materials();

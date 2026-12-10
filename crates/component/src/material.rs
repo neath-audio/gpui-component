@@ -111,12 +111,9 @@ impl MaterialPaintTarget for Window {
         corner_radii: Corners<Pixels>,
         blur_radius: Pixels,
     ) {
-        // The backdrop blur is Neath's addition to the vendored `gpui-pre`.
-        // GPUI Fast has none, so a material there keeps only its tint.
-        #[cfg(feature = "gpui-fast")]
+        // The backdrop blur was Neath's addition to the vendored `gpui-pre`.
+        // Neither engine here has it, so a material keeps only its tint.
         let _ = (bounds, corner_radii, blur_radius);
-        #[cfg(not(feature = "gpui-fast"))]
-        Window::paint_backdrop_blur(self, bounds, corner_radii, blur_radius);
     }
 
     fn paint_child(&mut self, child: &mut AnyElement, cx: &mut App) {

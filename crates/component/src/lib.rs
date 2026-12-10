@@ -5,8 +5,8 @@ use gpui::App;
 use std::ops::Deref;
 use std::sync::LazyLock;
 
-pub mod checkerboard;
 mod beyond_window;
+pub mod checkerboard;
 mod component_traits;
 mod element_ext;
 pub mod material;
