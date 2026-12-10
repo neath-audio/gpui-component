@@ -655,8 +655,12 @@ impl Drop for WindowsWindow {
                     return;
                 }
                 let handle = this.hwnd;
+                // `DestroyWindow` delivers `WM_DESTROY`, whose handler revokes
+                // the drop target while the handle is still valid
+                // (`fast::teardown::on_destroy`). Revoking it here as well made
+                // that second call log `DRAGDROP_E_NOTREGISTERED` for every
+                // window GPUI closes itself.
                 unsafe {
-                    RevokeDragDrop(handle).log_err();
                     DestroyWindow(handle).log_err();
                 }
             })

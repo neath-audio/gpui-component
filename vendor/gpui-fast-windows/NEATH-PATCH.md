@@ -13,5 +13,10 @@ logging of the Shell drag-image helper: a missing optional format is a debug
 line, not a warning. GPUI Fast creates that helper lazily in
 `fast/drop_target_helper.rs`, so the logging is applied there.
 
+A window GPUI closes itself revokes its drop target once, in the
+`WM_DESTROY` handler; upstream's deferred teardown revoked it first and the
+handler's call then logged `DRAGDROP_E_NOTREGISTERED` (found on Windows,
+2026-12-10).
+
 Type-checked for `x86_64-pc-windows-msvc` from a Mac (`cargo check`); to be run
 on Windows.
