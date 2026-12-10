@@ -2334,6 +2334,10 @@ mod tests {
             crate::Theme::global_mut(cx).apply_config(&Rc::new(config));
         });
         let (_, cx) = cx.add_window_view(|_, _| SegmentedBar);
+        // GPUI Fast paints a scroll container's content into a layer of its
+        // own, which `painted_quads` does not list.
+        #[cfg(feature = "gpui-fast")]
+        cx.update(|window, _| window.set_scroll_layers(false));
         draw(cx);
         for frame in ["first", "next"] {
             let (chosen, background) = cx.update(|window, cx| {

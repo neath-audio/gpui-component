@@ -8,7 +8,7 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement, Modifiers,
-    ParentElement as _, Render, RenderOnce, Styled as _, TestAppContext, Window, div, px,
+    ParentElement as _, Render, RenderOnce, Styled as _, TestAppContext, Window, div, point, px,
 };
 use gpui_neath::{
     ActiveTheme as _, Selectable as _, Theme, ThemeConfig, list::ListItem,
@@ -74,6 +74,11 @@ fn content_color(
             color,
         }
     });
+    // The pointer starts outside the row, so the move below is a real
+    // change. GPUI Fast compares a move against the hover state the row was
+    // last painted with, and a row first painted under a still pointer has
+    // nothing to change.
+    cx.simulate_mouse_move(point(px(-10.), px(-10.)), None, Modifiers::none());
     cx.update(|window, cx| window.draw(cx).clear(cx));
     if hovered {
         let content = cx

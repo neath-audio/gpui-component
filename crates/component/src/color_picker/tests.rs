@@ -353,9 +353,7 @@ fn tooltips_after_hovering(visual: &mut VisualTestContext, position: gpui::Point
     visual.executor().advance_clock(Duration::from_secs(1));
     visual.run_until_parked();
     clear_painted_materials();
-    visual.update(|window, cx| {
-        let _ = window.draw(cx);
-    });
+    visual.update(crate::test_redraw);
     take_painted_materials()
         .into_iter()
         .filter(|material| material.id.to_string().starts_with("tooltip-material"))
