@@ -9,7 +9,7 @@ order: -13.5
 ## Is GPUI Kit a fork of Zed's GPUI?
 
 No. GPUI Kit is a framework layered on top of GPUI, the UI framework from Zed
-Industries. It adds `gpui-base`, `gpui-neath` and `gpui-shell`; it does not
+Industries. It adds `gpui-base`, `gpui-component` and `gpui-shell`; it does not
 modify GPUI itself. GPUI Kit is developed by Longbridge and is not an official
 Zed project.
 

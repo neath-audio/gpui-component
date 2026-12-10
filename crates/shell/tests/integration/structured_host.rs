@@ -84,7 +84,7 @@ import { View, div } from "gpui-kit";
 import {
   DescriptionItem, DescriptionList, Field, HForm,
   Table, TableBody, TableCaption, TableHeader,
-} from "gpui-neath";
+} from "gpui-component";
 
 export default class StructuredApp extends View {
   render() {

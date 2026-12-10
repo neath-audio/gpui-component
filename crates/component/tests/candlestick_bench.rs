@@ -14,8 +14,8 @@
 //! default; run them in release mode:
 //!
 //! ```sh
-//! cargo test --release -p gpui-neath --test candlestick_bench -- --ignored --nocapture --test-threads=1
-//! cargo test --release -p gpui-neath --features gpui-fast --test candlestick_bench -- --ignored --nocapture --test-threads=1
+//! cargo test --release -p gpui-component --test candlestick_bench -- --ignored --nocapture --test-threads=1
+//! cargo test --release -p gpui-component --features gpui-fast --test candlestick_bench -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! This binary installs a counting global allocator, so it is kept apart from
@@ -35,7 +35,7 @@ use gpui::{
     Modifiers, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, SharedString,
     StyleRefinement, Styled as _, TestAppContext, Window, div, point, px, size,
 };
-use gpui_neath::chart::CandlestickChart;
+use gpui_component::chart::CandlestickChart;
 
 struct CountingAlloc;
 
@@ -304,7 +304,7 @@ fn bench_chart(cx: &mut TestAppContext, len: usize, scenario: Scenario) {
 #[gpui::test]
 #[ignore = "benchmark; run with --release --ignored --nocapture"]
 fn bench_candlestick_frames(cx: &mut TestAppContext) {
-    cx.update(gpui_neath::init);
+    cx.update(gpui_component::init);
     println!("| candles | scenario | median us | p95 us | allocs/frame | KiB/frame |");
     println!("|---|---|---|---|---|---|");
     for len in [1_000, 10_000] {
