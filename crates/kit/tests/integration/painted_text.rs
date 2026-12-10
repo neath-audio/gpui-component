@@ -1,6 +1,12 @@
 use std::time::Duration;
 
 use crate::common;
+use gpui_kit::base::test_support::{snapshots, texts};
+use gpui_kit::test::{TestSupportExt, TestWindowExt};
+use gpui_kit::{
+    AppContext, Context, Keystroke, TestAppContext, Window, WindowOptions, div, prelude::*, px,
+    size,
+};
 use gpui_neath::{
     avatar::Avatar,
     button::Button,
@@ -8,12 +14,6 @@ use gpui_neath::{
     label::Label,
     text::{TextView, html, markdown},
     tooltip::Tooltip,
-};
-use gpui_kit::base::test_support::{snapshots, texts};
-use gpui_kit::test::{TestSupportExt, TestWindowExt};
-use gpui_kit::{
-    AppContext, Context, Keystroke, TestAppContext, Window, WindowOptions, div, prelude::*, px,
-    size,
 };
 
 struct Painted;

@@ -46,17 +46,16 @@ fn example_file_items() -> Vec<TreeItem> {
                         TreeItem::new("gpui-neath/crates/component", "ui")
                             .expanded(true)
                             .children([
-                                TreeItem::new("gpui-neath/crates/component/src", "src")
-                                    .children([
-                                        TreeItem::new(
-                                            "gpui-neath/crates/component/src/tree.rs",
-                                            "tree.rs",
-                                        ),
-                                        TreeItem::new(
-                                            "gpui-neath/crates/component/src/list/mod.rs",
-                                            "mod.rs",
-                                        ),
-                                    ]),
+                                TreeItem::new("gpui-neath/crates/component/src", "src").children([
+                                    TreeItem::new(
+                                        "gpui-neath/crates/component/src/tree.rs",
+                                        "tree.rs",
+                                    ),
+                                    TreeItem::new(
+                                        "gpui-neath/crates/component/src/list/mod.rs",
+                                        "mod.rs",
+                                    ),
+                                ]),
                                 TreeItem::new(
                                     "gpui-neath/crates/component/Cargo.toml",
                                     "Cargo.toml",
@@ -67,10 +66,7 @@ fn example_file_items() -> Vec<TreeItem> {
                                 "gpui-neath/crates/story/src/stories/tree_story.rs",
                                 "tree_story.rs",
                             ),
-                            TreeItem::new(
-                                "gpui-neath/crates/story/src/gallery.rs",
-                                "gallery.rs",
-                            ),
+                            TreeItem::new("gpui-neath/crates/story/src/gallery.rs", "gallery.rs"),
                         ]),
                     ]),
                 TreeItem::new("gpui-neath/README.md", "README.md"),

@@ -69,9 +69,7 @@ pub(super) fn register(registry: &mut ComponentRegistry) -> Result<(), RegistryE
                 },
             )])
             .with_methods(vec![])
-            .with_documentation(
-                "A real gpui-neath Button trigger with a managed text tooltip.",
-            ),
+            .with_documentation("A real gpui-neath Button trigger with a managed text tooltip."),
     )?;
     Ok(())
 }

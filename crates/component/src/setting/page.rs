@@ -200,6 +200,7 @@ impl SettingPage {
     /// scrolls to its group, which often shows the item with its group's
     /// title, and measures it; when it does not show, the next frame brings
     /// it to the top.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_to_revealed_item(
         &self,
         ix: usize,
