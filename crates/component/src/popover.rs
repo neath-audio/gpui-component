@@ -98,9 +98,9 @@ fn dropdown_positioner(bounds: Bounds<Pixels>) -> gpui_base::Positioner {
 /// the trigger's edge, on an ease-out curve so it decelerates into place.
 ///
 /// `surface` must be the panel itself — the element carrying
-/// [`ThemeStyled::popover_style`] — and not a wrapper around it. GPUI takes a
-/// shadow's shape from the element it is set on, so a wrapper of a different
-/// size would throw the shadow out of register with the panel.
+/// [`ThemeStyled::popover_material_style`] — and not a wrapper around it.
+/// GPUI takes a shadow's shape from the element it is set on, so a wrapper of
+/// a different size would throw the shadow out of register with the panel.
 ///
 /// # Why the shadow is animated too
 ///
@@ -145,7 +145,8 @@ pub(crate) fn dropdown_popup(
             MaterialDepth::Overlay,
             dropdown_enter(id, surface, DropdownDirection::Down),
         )
-        .corner_radii(Corners::all(cx.theme().radius)),
+        .corner_radii(Corners::all(cx.theme().radius))
+        .frosted(true),
     )
 }
 
@@ -378,7 +379,7 @@ impl Popover {
         v_flex()
             .id("content")
             .tab_group()
-            .when(appearance, |this| this.popover_style(cx).p_3())
+            .when(appearance, |this| this.popover_material_style(cx).p_3())
     }
 
     pub(crate) fn offset_popover_surface(surface: Stateful<Div>, anchor: Anchor) -> Stateful<Div> {
@@ -443,7 +444,7 @@ impl RenderOnce for Popover {
                     .id("content")
                     .occlude()
                     .tab_group()
-                    .when(appearance, |this| this.popover_style(cx).p_3())
+                    .when(appearance, |this| this.popover_material_style(cx).p_3())
                     .when_some(content, |this, content| {
                         this.child((content)(state, window, cx))
                     })
@@ -507,6 +508,7 @@ impl RenderOnce for Popover {
                 } else {
                     Material::new(material_id, MaterialDepth::Overlay, surface)
                         .corner_radii(corner_radii)
+                        .frosted(appearance)
                         .into_any_element()
                 }
             })

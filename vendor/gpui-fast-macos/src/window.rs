@@ -85,6 +85,12 @@ static mut WINDOW_CLASS: *const AnyClass = ptr::null();
 pub(crate) static mut PANEL_CLASS: *const AnyClass = ptr::null();
 static mut VIEW_CLASS: *const AnyClass = ptr::null();
 static mut BLURRED_VIEW_CLASS: *const AnyClass = ptr::null();
+
+/// Neath: the view that blurs what is behind its window and adds nothing of
+/// its own, for the popups' materials (`fast::popup_host::material`).
+pub(crate) fn blurred_view_class() -> *const AnyClass {
+    unsafe { BLURRED_VIEW_CLASS }
+}
 static mut WINDOW_STATE_ARCHIVER_DELEGATE_CLASS: *const AnyClass = ptr::null();
 static mut WINDOW_STATE_UNARCHIVER_CLASS: *const AnyClass = ptr::null();
 

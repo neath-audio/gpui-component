@@ -812,7 +812,7 @@ impl RenderOnce for DatePicker {
                         div()
                             .occlude()
                             .p_3()
-                            .popover_style(cx)
+                            .popover_material_style(cx)
                             .on_mouse_down_out(
                                 window.listener_for(&self.state, DatePickerState::dismiss),
                             )

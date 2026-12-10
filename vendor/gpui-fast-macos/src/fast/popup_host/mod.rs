@@ -24,6 +24,8 @@
 //! visible.
 
 mod input;
+// Neath: the system's blur under the boxes a popup asks for.
+mod material;
 mod room;
 
 use std::{cell::RefCell, ptr, rc::Rc, sync::OnceLock};
@@ -101,6 +103,8 @@ struct Panel {
     ignores_mouse: bool,
     /// The scale its drawable was last sized for.
     scale: f32,
+    /// Neath: the blur views under the boxes the popup asked for.
+    materials: material::Materials,
 }
 
 impl gpui::PlatformPopupHost for MacWindow {
@@ -169,6 +173,10 @@ impl gpui::PlatformPopupHost for MacWindow {
                 panel.scale = scale;
             }
             panel.renderer.draw(scene);
+            // Neath: the blur goes under what was just drawn.
+            panel
+                .materials
+                .show(panel.view, frame, popup.materials());
             panel.parent_popup = popup.parent();
             if panel.attached_to != attach_to {
                 detach(&mut panel);
@@ -196,6 +204,11 @@ impl gpui::PlatformPopupHost for MacWindow {
         }
     }
 
+    // Neath: see `material`.
+    fn shows_popup_materials(&self) -> bool {
+        true
+    }
+
     fn hide_popup(&self, popup: u64) {
         let parent = self.0.lock().native_window;
         let Some(mut panel) = HOSTS.with_borrow_mut(|hosts| {
@@ -207,6 +220,8 @@ impl gpui::PlatformPopupHost for MacWindow {
         };
         unsafe { detach(&mut panel) };
         panel.input_regions.clear();
+        // Neath: a pooled panel serves another popup next.
+        panel.materials.clear();
         let closed = HOSTS.with_borrow_mut(|hosts| {
             let host = hosts.get_mut(&(parent as usize))?;
             if host.shown.is_empty() {
@@ -488,6 +503,7 @@ unsafe fn create_panel(window_state: &Rc<Mutex<MacWindowState>>) -> Option<Panel
             input_regions: Vec::new(),
             ignores_mouse: true,
             scale: 0.,
+            materials: material::Materials::default(),
         })
     }
 }

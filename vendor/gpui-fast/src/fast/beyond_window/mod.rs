@@ -22,6 +22,8 @@
 //! A window that shows no popup does no more than check an empty table.
 
 pub(crate) mod bands;
+// Neath: system materials under popups (see the module).
+pub(crate) mod material;
 pub(crate) mod outside_press;
 pub(crate) mod present;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
@@ -74,6 +76,13 @@ pub trait PlatformPopupHost {
         let _ = popup;
         None
     }
+
+    /// Neath: whether the platform puts its blurred material under the boxes
+    /// a popup asks for ([`PopupFrame::materials`]). Where it does not,
+    /// [`Window::paint_popup_material`] answers that there is none.
+    fn shows_popup_materials(&self) -> bool {
+        false
+    }
 }
 
 /// How `anchored` placed a popup, for a platform that places popups itself
@@ -114,6 +123,8 @@ pub struct PopupFrame {
     bounds: Bounds<Pixels>,
     input_regions: Vec<Bounds<Pixels>>,
     anchored: Option<AnchoredPlacement>,
+    /// Neath: the boxes the platform puts its material under.
+    materials: Vec<material::PopupMaterial>,
 }
 
 impl PopupFrame {
@@ -139,6 +150,14 @@ impl PopupFrame {
     /// Where the popup is, in window coordinates, on whole device pixels.
     pub fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    /// Neath: the boxes of the popup the platform puts its blurred material
+    /// under, in window coordinates (see
+    /// [`Window::paint_popup_material`]). Empty where
+    /// [`PlatformPopupHost::shows_popup_materials`] is false.
+    pub fn materials(&self) -> &[material::PopupMaterial] {
+        &self.materials
     }
 
     /// Where the popup takes pointer input, in window coordinates: what can

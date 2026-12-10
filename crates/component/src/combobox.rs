@@ -1168,7 +1168,7 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
                 Length::Auto => this.w(bounds.size.width),
                 Length::Definite(w) => this.w(w),
             })
-            .popover_style(cx)
+            .popover_material_style(cx)
             .child(
                 List::new(list)
                     .when_some(search_placeholder, |this, placeholder| {

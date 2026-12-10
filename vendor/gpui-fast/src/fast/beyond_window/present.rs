@@ -169,6 +169,7 @@ pub(crate) fn present_popups(window: &mut Window) -> Option<Vec<Range<usize>>> {
                 bounds,
                 input_regions: input_regions(&window.rendered_frame, band, bounds),
                 anchored: anchored.map(|anchored| super::AnchoredPlacement { shift, ..anchored }),
+                materials: super::material::materials(scene, ranges, scale),
             },
             &moved,
         );

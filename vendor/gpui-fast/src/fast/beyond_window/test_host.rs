@@ -110,6 +110,12 @@ impl PlatformPopupHost for TestWindow {
         self.0.lock().fast_popup_host.places
     }
 
+    // Neath: the test host takes materials, so tests can read them back
+    // (`Window::simulated_popup_materials`).
+    fn shows_popup_materials(&self) -> bool {
+        true
+    }
+
     fn take_popup_placement(&self, popup: u64) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
         self.0.lock().fast_popup_host.placements.remove(&popup)
     }

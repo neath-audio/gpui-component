@@ -1808,7 +1808,7 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .popover_style(cx)
+            .popover_material_style(cx)
             .when_some(self.menu_bg, |this, bg| this.bg(bg))
             .text_color(cx.theme().popover_foreground)
             // Anchored menus stay in the trigger's element tree, so a
@@ -1875,6 +1875,7 @@ impl Render for PopupMenu {
             surface,
         )
         .corner_radii(Corners::all(cx.theme().radius))
+        .frosted(true)
     }
 }
 

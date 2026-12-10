@@ -180,7 +180,8 @@ impl RenderOnce for HoverCard {
                 Popover::offset_popover_surface(
                     material_host.child(
                         Material::new(material_id, MaterialDepth::Overlay, surface)
-                            .corner_radii(corner_radii),
+                            .corner_radii(corner_radii)
+                            .frosted(appearance),
                     ),
                     anchor,
                 )

@@ -696,7 +696,7 @@ where
                                     Length::Auto => this.w(bounds.size.width),
                                     Length::Definite(w) => this.w(w),
                                 })
-                                .popover_style(cx)
+                                .popover_material_style(cx)
                                 .when_some(self.state.menu_bg, |this, bg| this.bg(bg))
                                 .when_some(self.state.menu_border, |this, border| {
                                     this.border_color(border)

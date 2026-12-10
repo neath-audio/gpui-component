@@ -133,7 +133,7 @@ impl Render for Tooltip {
                 .h_flex()
                 .font_family(cx.theme().font_family.clone())
                 .when(!self.overlay_anchored, |this| this.m_3())
-                .popover_style(cx)
+                .popover_material_style(cx)
                 .justify_between()
                 .py_0p5()
                 .px_2()
@@ -169,7 +169,8 @@ impl Render for Tooltip {
                 MaterialDepth::Overlay,
                 surface,
             )
-            .corner_radii(corner_radii),
+            .corner_radii(corner_radii)
+            .frosted(true),
         )
     }
 }
