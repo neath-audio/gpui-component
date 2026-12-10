@@ -31,7 +31,7 @@ use crate::{
 /// added to them.
 ///
 /// ```
-/// # mod gpui_kit { pub extern crate gpui_component as component; }
+/// # mod gpui_kit { pub extern crate gpui_neath as component; }
 /// use gpui_kit::component::setting::{SettingField, SettingItem};
 ///
 /// let item = SettingItem::new("Auto save", SettingField::switch(|_| true, |_, _| {}))
@@ -43,7 +43,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail,E0639
-/// # mod gpui_kit { pub extern crate gpui_component as component; }
+/// # mod gpui_kit { pub extern crate gpui_neath as component; }
 /// use gpui_kit::component::setting::SettingItem;
 ///
 /// let item = SettingItem::Element {

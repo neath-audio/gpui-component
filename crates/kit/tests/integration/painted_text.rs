@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::common;
-use gpui_component::{
+use gpui_neath::{
     avatar::Avatar,
     button::Button,
     kbd::Kbd,
@@ -38,7 +38,7 @@ impl Render for Painted {
 
 #[gpui_kit::test]
 fn painted_text_and_alternative_text_are_observed(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
     let (handle, _) = common::open_window(cx, Some(size(px(600.), px(500.))), |_, cx| {
         cx.new(|_| Painted)
     });
@@ -126,7 +126,7 @@ fn rich_tooltips_paint_parsed_text(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn each_frame_replaces_the_text_of_the_last(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
     let (handle, _) = common::open_window(cx, Some(size(px(600.), px(500.))), |_, cx| {
         cx.new(|_| Painted)
     });
@@ -168,7 +168,7 @@ impl Render for NestedList {
 
 #[gpui_kit::test]
 fn a_paragraph_after_a_sub_list_takes_no_marker_of_its_own(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
     let (handle, _) = common::open_window(cx, Some(size(px(600.), px(500.))), |_, cx| {
         cx.new(|_| NestedList)
     });
@@ -211,7 +211,7 @@ impl Render for Labels {
 /// labels built by one line in a loop are told apart by their ids.
 #[gpui_kit::test]
 fn labels_expose_their_text_to_assistive_technology(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
     let (handle, _) = common::open_window(cx, Some(size(px(600.), px(500.))), |_, cx| {
         cx.new(|_| Labels)
     });

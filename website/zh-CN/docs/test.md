@@ -65,7 +65,7 @@ publish = false
 gpui-kit = { path = "../gpui-kit/crates/kit", features = ["test-support"] }
 ```
 
-已有应用可以在自己的 package 中添加这个开发依赖。普通 `gpui-kit` 依赖必须解析到相同来源和版本，测试时 feature 才能合并。将 `test-support` 放在开发依赖中，让普通应用构建不启用观察功能。直接使用组件 crate 的应用也可以启用 `gpui-component/test-support`。
+已有应用可以在自己的 package 中添加这个开发依赖。普通 `gpui-kit` 依赖必须解析到相同来源和版本，测试时 feature 才能合并。将 `test-support` 放在开发依赖中，让普通应用构建不启用观察功能。直接使用组件 crate 的应用也可以启用 `gpui-neath/test-support`。
 
 ## 一个完整测试
 
@@ -94,9 +94,9 @@ cargo test -p gpui-kit --features test-support --test ui --locked
 ```
 
 对于设置 `default-features = false` 且未启用 `component` 的测试项目，`test-support`
-仍可能把 `gpui-component` 及其依赖写入 `Cargo.lock`。这是 Cargo 处理弱可选依赖 feature 时的限制
+仍可能把 `gpui-neath` 及其依赖写入 `Cargo.lock`。这是 Cargo 处理弱可选依赖 feature 时的限制
 （[rust-lang/cargo#10801](https://github.com/rust-lang/cargo/issues/10801)），并不意味着会额外编译或链接它。运行
-`cargo tree -i gpui-component`；如果 `gpui-component` 不在构建依赖图中，Cargo 会报告
+`cargo tree -i gpui-neath`；如果 `gpui-neath` 不在构建依赖图中，Cargo 会报告
 `nothing to print`。`cargo vendor`、`cargo audit` 和 `cargo deny` 等基于锁文件的工具仍会看到这些未使用的条目，
 因此 `cargo audit` 和 `cargo deny` 可能需要为未构建的包配置忽略或跳过规则。
 

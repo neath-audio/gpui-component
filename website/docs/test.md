@@ -79,7 +79,7 @@ For an existing application, add this development dependency to its package.
 Its normal `gpui-kit` dependency must resolve to the same source and version;
 features then unify for tests. Keep `test-support` in development dependencies
 so ordinary application builds do not enable observation. An application that
-uses the component crate directly can enable `gpui-component/test-support`.
+uses the component crate directly can enable `gpui-neath/test-support`.
 
 ## A complete test
 
@@ -121,11 +121,11 @@ cargo test -p gpui-kit --features test-support --test ui --locked
 ```
 
 For a test project that sets `default-features = false` and leaves `component`
-disabled, `test-support` can still add `gpui-component` and its dependencies to
+disabled, `test-support` can still add `gpui-neath` and its dependencies to
 `Cargo.lock`. This is a Cargo limitation with weak optional-dependency features
 ([rust-lang/cargo#10801](https://github.com/rust-lang/cargo/issues/10801)), not
-an extra build or link dependency. Run `cargo tree -i gpui-component`; Cargo
-reports `nothing to print` when `gpui-component` is absent from the build graph.
+an extra build or link dependency. Run `cargo tree -i gpui-neath`; Cargo
+reports `nothing to print` when `gpui-neath` is absent from the build graph.
 Lockfile-based tools such as `cargo vendor`, `cargo audit` and `cargo deny`
 still see the unused entries. `cargo audit` and `cargo deny` may therefore need an
 ignore or skip rule for packages that are not built.

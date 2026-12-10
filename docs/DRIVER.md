@@ -10,7 +10,7 @@ and why.
 The driver is a module of `gpui-kit` behind the `driver` feature, not a crate.
 It reuses `gpui_kit::test` for event dispatch and element lookup, and
 `gpui_kit::open_window` calls into it, so a separate crate would depend on Kit
-while Kit depends on it. `gpui-base`, `gpui-component` and GPUI are unchanged.
+while Kit depends on it. `gpui-base`, `gpui-neath` and GPUI are unchanged.
 
 `driver` enables `test-support`: element observation (`.test_support()`) and
 `Window::render_to_image` only exist there. Measured on a 100 000-row list
