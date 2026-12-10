@@ -1140,7 +1140,7 @@ impl PlatformWindow for WindowsWindow {
         // with no `App`/`Window` borrow held. (For the same reason this
         // platform does NOT implement `start_external_drag` — the
         // viewport-exit promotion runs inside event dispatch.)
-        let inner = self.0.clone();
+        let inner = self.inner.clone();
         Some(gpui::FileDragStarter::new(move |paths| {
             windows_start_file_drag(&inner, paths)
         }))

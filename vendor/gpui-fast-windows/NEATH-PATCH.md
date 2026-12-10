@@ -13,4 +13,5 @@ logging of the Shell drag-image helper: a missing optional format is a debug
 line, not a warning. GPUI Fast creates that helper lazily in
 `fast/drop_target_helper.rs`, so the logging is applied there.
 
-Not compiled on a Mac; to be verified on Windows.
+Type-checked for `x86_64-pc-windows-msvc` from a Mac (`cargo check`); to be run
+on Windows.
