@@ -646,6 +646,75 @@ fn group_variant_overrides_the_settings_default(cx: &mut TestAppContext) {
     );
 }
 
+/// Settings with the divider colour set apart from every other, with or
+/// without a handle appearance of the caller's own.
+struct HandleHost {
+    own_handle: bool,
+}
+
+const TEST_DIVIDER: u32 = 0xFF0001;
+
+impl Render for HandleHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = Settings::new("handle-test")
+            .page(SettingPage::new("General").group(SettingGroup::new()));
+        let settings = if self.own_handle {
+            settings.handle_appearance(std::rc::Rc::new(|_, _, _| {
+                Some(
+                    div()
+                        .w(px(1.))
+                        .h_full()
+                        .debug_selector(|| "own-handle".into())
+                        .into_any_element(),
+                )
+            }))
+        } else {
+            settings
+        };
+        div()
+            .size_full()
+            .child(settings.render(window, cx).into_any_element())
+    }
+}
+
+#[gpui::test]
+fn the_split_handle_is_the_callers_when_it_gives_one(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::init(cx);
+        crate::Theme::global_mut(cx).divider = gpui::rgb(TEST_DIVIDER).into();
+    });
+    // Whether a full-height line in the divider colour was painted, and
+    // whether the caller's own handle was drawn.
+    let mut open_window = |own_handle: bool| {
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| HandleHost { own_handle });
+            Root::new(view, window, cx)
+        });
+        cx.simulate_resize(size(px(1000.), px(700.)));
+        draw(cx);
+        let divider: gpui::Hsla = gpui::rgb(TEST_DIVIDER).into();
+        let hairline = cx.update(|window, _| {
+            let tall = 600. * window.scale_factor();
+            window
+                .painted_quads()
+                .iter()
+                .any(|quad| quad.background == divider.into() && quad.bounds.size.height.0 > tall)
+        });
+        (hairline, cx.debug_bounds("own-handle").is_some())
+    };
+
+    assert_eq!(
+        open_window(false),
+        (true, false),
+        "the design system's divider rests as a hairline"
+    );
+    assert_eq!(
+        open_window(true),
+        (false, true),
+        "the caller's handle is drawn and no hairline with it"
+    );
+}
+
 struct ContainerHost {
     /// Space the page's container keeps to itself on the page's leading side.
     page_inset: Pixels,
