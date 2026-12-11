@@ -73,7 +73,7 @@ impl gpui_shell::ComponentMaterializer for EditorProbe {
             .ok_or_else(|| gpui_shell::anyhow::anyhow!("probe payload"))?
             .0;
         let state = request
-            .with_state::<Entity<gpui_component::input::EditorState>, _>(argument, Clone::clone)?;
+            .with_state::<Entity<gpui_neath::input::EditorState>, _>(argument, Clone::clone)?;
         let observation = request.with_window_app(|_, cx| {
             Ok(format!(
                 "{:?}:{}",
@@ -91,7 +91,7 @@ impl gpui_shell::ComponentMaterializer for EditorProbe {
 thread_local! {
     static EDITOR_OBSERVATIONS: std::cell::RefCell<Vec<String>> =
         const { std::cell::RefCell::new(Vec::new()) };
-    static PROBED_EDITOR: std::cell::RefCell<Option<Entity<gpui_component::input::EditorState>>> =
+    static PROBED_EDITOR: std::cell::RefCell<Option<Entity<gpui_neath::input::EditorState>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -159,7 +159,7 @@ fn draw(context: &mut VisualTestContext, view: Entity<gpui_shell::ScriptView>) {
 fn local_image_and_retained_editor_cross_the_public_host_and_draw(cx: &mut TestAppContext) {
     let source = r#"
 import { div, View } from "gpui-kit";
-import { Editor, EditorProbe, EditorState, Image } from "gpui-component";
+import { Editor, EditorProbe, EditorState, Image } from "gpui-neath";
 export default class Media extends View {
   init() { this.editor = EditorState("fn main() {}"); }
   render() { return div()
@@ -205,7 +205,7 @@ fn editor_state_reads_sets_and_replaces_its_selection_in_utf16(cx: &mut TestAppC
     // "héllo " is six UTF-16 units and the emoji after it is two.
     let source = r#"
 import { div, View } from "gpui-kit";
-import { Editor, EditorProbe, EditorState } from "gpui-component";
+import { Editor, EditorProbe, EditorState } from "gpui-neath";
 export default class Code extends View {
   init() {
     this.editor = EditorState("héllo 😀 world");
@@ -248,7 +248,7 @@ fn editor_tab_inserts(cx: &mut TestAppContext, init: &str) -> String {
     let source = format!(
         r#"
 import {{ div, View }} from "gpui-kit";
-import {{ Editor, EditorProbe, EditorState }} from "gpui-component";
+import {{ Editor, EditorProbe, EditorState }} from "gpui-neath";
 export default class Code extends View {{
   init() {{ this.editor = EditorState("x"); {init} }}
   render() {{ return div().size_full().child(new Editor(this.editor).h(120)).child(new EditorProbe(this.editor)); }}
@@ -306,7 +306,7 @@ fn editor_state_refuses_a_tab_size_outside_whole_columns_1_to_16(cx: &mut TestAp
         let source = format!(
             r#"
 import {{ div, View }} from "gpui-kit";
-import {{ EditorState }} from "gpui-component";
+import {{ EditorState }} from "gpui-neath";
 export default class Bad extends View {{
   init() {{ this.editor = EditorState("x"); this.editor.set_tab_size({size}); }}
   render() {{ return div(); }}
@@ -365,7 +365,7 @@ fn native_image_draw_loads_through_the_installed_application_assets() {
     let app_dir = TempApp::new(
         r#"
 import { View } from "gpui-kit";
-import { Image } from "gpui-component";
+import { Image } from "gpui-neath";
 export default class MediaImage extends View { render() { return new Image("assets/pixel.svg").size(32); } }
 "#,
     );

@@ -88,7 +88,7 @@ where it is drawn.
 
 The control is unstyled. Your design system supplies the frame, height, colors,
 padding, and `InputEditorStyle`. For a styled control, see the
-[`gpui-component` Textarea](../../component/textarea.md).
+[`gpui-neath` Textarea](../../component/textarea.md).
 
 ## Runnable example
 
