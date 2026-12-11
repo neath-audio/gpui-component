@@ -276,13 +276,17 @@ impl RenderOnce for Checkbox {
         // Medium a 1rem indicator sits beside 0.875rem text. Center the
         // indicator on the label's first 1.25em line from both sizes instead
         // of assuming the indicator is one em of text.
-        let (indicator_rem, label_rem) = match self.size {
-            Size::XSmall => (0.75, 0.75),
-            Size::Small => (0.875, 0.875),
-            Size::Medium => (1., 0.875),
-            Size::Large => (1.125, 1.),
-            // A custom size sets no text size, so keep its previous gap.
-            Size::Size(_) => (1., 1.),
+        let indicator_rem = match self.size {
+            Size::XSmall => 0.75,
+            Size::Small => 0.875,
+            Size::Large => 1.125,
+            Size::Medium | Size::Size(_) => 1.,
+        };
+        let label_rem = match self.size {
+            // A custom size keeps its previous gap.
+            Size::Size(_) => 1.,
+            // The label follows the theme's control text size.
+            size => size.control_text_size(cx).0,
         };
         let indicator_size = rems(indicator_rem);
         let indicator_offset = rems(((label_rem * 1.25 - indicator_rem) * 0.5).max(0.));
@@ -720,12 +724,12 @@ mod tests {
         struct Harness;
 
         impl Render for Harness {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 v_flex()
                     .child(
                         div()
                             .debug_selector(|| "line-xs".into())
-                            .text_xs()
+                            .text_size(Size::XSmall.control_text_size(cx))
                             .line_height(relative(1.25))
                             .child("Remember me"),
                     )
@@ -737,7 +741,7 @@ mod tests {
                     .child(
                         div()
                             .debug_selector(|| "line-sm".into())
-                            .text_sm()
+                            .text_size(Size::Small.control_text_size(cx))
                             .line_height(relative(1.25))
                             .child("Remember me"),
                     )
@@ -749,7 +753,7 @@ mod tests {
                     .child(
                         div()
                             .debug_selector(|| "line-md".into())
-                            .text_sm()
+                            .text_size(Size::Medium.control_text_size(cx))
                             .line_height(relative(1.25))
                             .child("Remember me"),
                     )
@@ -757,7 +761,7 @@ mod tests {
                     .child(
                         div()
                             .debug_selector(|| "line-lg".into())
-                            .text_base()
+                            .text_size(Size::Large.control_text_size(cx))
                             .line_height(relative(1.25))
                             .child("Remember me"),
                     )

@@ -2,8 +2,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle,
-    Focusable as _, Hsla, IntoElement, Length, Pixels, StyleRefinement, Styled, Subscription,
-    Window, prelude::FluentBuilder as _, px,
+    Focusable as _, Hsla, Length, Pixels, StyleRefinement, Subscription, Window,
+    prelude::FluentBuilder as _, px,
 };
 
 use gpui_base::{DeferredPopover, Placement, Positioner};

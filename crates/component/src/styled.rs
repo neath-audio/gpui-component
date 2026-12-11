@@ -3,8 +3,7 @@ pub use crate::sizing::{Sizable, Size, StyleSized};
 use gpui::{
     App, Bounds, BoxShadow, Corners, Edges, FocusHandle, Hsla, InteractiveElement as _,
     IntoElement, ParentElement, Pixels, Refineable as _, Style, StyleRefinement, Styled, Window,
-    canvas, div, hsla,
-    prelude::FluentBuilder as _, px,
+    canvas, div, hsla, prelude::FluentBuilder as _, px,
 };
 pub use gpui_base::{FocusableExt, RoleOverride, StyledExt, box_shadow, h_flex, v_flex};
 use std::{cell::RefCell, rc::Rc};
@@ -143,6 +142,14 @@ pub trait ThemeStyled: Styled + Sized {
     /// drift apart. See [`popover_shadow`] for what the shadow is modelled on.
     fn popover_style(self, cx: &App) -> Self;
 
+    /// [`Self::popover_style`] for a surface mounted in a frosted overlay
+    /// [`crate::Material`]: where the theme frosts its overlays the fill
+    /// lets the backdrop through ([`crate::Theme::overlay_surface`]), and
+    /// the Material puts a blur or an opaque backing under it. Anywhere else
+    /// the two are the same. Only a surface in such a Material may use it:
+    /// with nothing put under it, it would show what is behind it sharp.
+    fn popover_material_style(self, cx: &App) -> Self;
+
     /// Round this element as far as its size allows — a circle if it is square,
     /// a pill if it is not — unless the theme squares its corners.
     ///
@@ -181,6 +188,10 @@ impl<T: Styled + Sized> ThemeStyled for T {
             .border_color(theme.border_strong)
             .shadow_md()
             .rounded(theme.radius)
+    }
+
+    fn popover_material_style(self, cx: &App) -> Self {
+        self.popover_style(cx).bg(cx.theme().overlay_surface())
     }
 }
 

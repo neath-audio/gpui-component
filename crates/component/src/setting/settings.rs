@@ -20,6 +20,7 @@ use gpui::{
     StyleRefinement, Styled, Subscription, Task, Window, container_query, div,
     prelude::FluentBuilder as _, px, relative,
 };
+use gpui_base::ResizeHandleRenderer;
 use rust_i18n::t;
 
 const STACKED_LAYOUT_MAX_WIDTH: Pixels = px(480.);
@@ -53,6 +54,7 @@ pub struct Settings {
     sidebar_style: StyleRefinement,
     sidebar_container: Option<PaneContainer>,
     page_container: Option<PaneContainer>,
+    handle_appearance: Option<ResizeHandleRenderer>,
     default_selected_index: SelectIndex,
     header_style: StyleRefinement,
     search_input: Option<Entity<InputState>>,
@@ -74,6 +76,7 @@ impl Settings {
             sidebar_style: StyleRefinement::default(),
             sidebar_container: None,
             page_container: None,
+            handle_appearance: None,
             default_selected_index: SelectIndex::default(),
             header_style: StyleRefinement::default(),
             search_input: None,
@@ -173,6 +176,15 @@ impl Settings {
         container: impl Fn(AnyElement, &mut Window, &mut App) -> AnyElement + 'static,
     ) -> Self {
         self.page_container = Some(Rc::new(container));
+        self
+    }
+
+    /// Draw the handle between the sidebar and the page with an appearance
+    /// of the application's own, in place of this design system's divider:
+    /// for panes set in containers a gap apart, where the gap is the seam
+    /// and a resting hairline would be a line across it.
+    pub fn handle_appearance(mut self, appearance: ResizeHandleRenderer) -> Self {
+        self.handle_appearance = Some(appearance);
         self
     }
 
@@ -1062,6 +1074,7 @@ impl RenderOnce for Settings {
             .with_size(self.size)
             .with_group_variant(self.group_variant);
         let sidebar_size_range = self.sidebar_size_range.clone();
+        let handle_appearance = self.handle_appearance.clone();
         let unfold_page = state
             .update(cx, |state, _| state.unfolds_in_sidebar(selected))
             .then_some(selected.page_ix);
@@ -1112,6 +1125,9 @@ impl RenderOnce for Settings {
             })
             .child(
                 h_resizable(id)
+                    .when_some(handle_appearance, |split, appearance| {
+                        split.with_handle_appearance(appearance)
+                    })
                     .child(
                         resizable_panel()
                             .size(sidebar_width)

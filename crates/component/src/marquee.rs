@@ -447,7 +447,11 @@ mod tests {
         visual
             .executor()
             .advance_clock(Duration::from_secs_f32(seconds));
-        draw(visual);
+        // The frame the marquee asked for is what draws it again.
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
     }
 
     fn frames_asked(visual: &mut VisualTestContext) -> usize {

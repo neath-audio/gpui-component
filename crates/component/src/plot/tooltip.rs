@@ -576,46 +576,49 @@ impl RenderOnce for Tooltip {
             // sibling content, while the crosshair and dots stay in the plot's own layer so
             // they don't cover elements drawn over the plot. A deferred draw paints outside
             // this element's opacity, so the box carries the fade itself.
-            .child(deferred(content.map(|mut this| {
-                if !appearance {
-                    return this
-                        .size_full()
-                        .relative()
-                        .opacity(progress)
-                        .into_any_element();
-                }
+            .child(
+                deferred(content.map(|mut this| {
+                    if !appearance {
+                        return this
+                            .size_full()
+                            .relative()
+                            .opacity(progress)
+                            .into_any_element();
+                    }
 
                     // Default min width only applies when the caller hasn't set one, so a
                     // custom `min_w` isn't clobbered here.
                     let min_w_unset = this.style().min_size.width.is_none();
 
-                // The box hugs the cursor, flipping toward the center near each edge so it
-                // never overflows the near side.
-                let surface = this
-                    .absolute()
-                    .opacity(progress)
-                    .when(min_w_unset, |c| c.min_w(px(150.)))
-                    .popover_style(cx)
-                    .p_2()
-                    .map(|c| {
-                        if cursor.x < within.width * 0.5 {
-                            c.left(cursor.x + gap)
-                        } else {
-                            c.right(within.width - cursor.x + gap)
-                        }
-                    })
-                    .map(|c| {
-                        if cursor.y < within.height * 0.5 {
-                            c.top(cursor.y + gap)
-                        } else {
-                            c.bottom(within.height - cursor.y + gap)
-                        }
-                    });
+                    // The box hugs the cursor, flipping toward the center near each edge so it
+                    // never overflows the near side.
+                    let surface = this
+                        .absolute()
+                        .opacity(progress)
+                        .when(min_w_unset, |c| c.min_w(px(150.)))
+                        .popover_style(cx)
+                        .p_2()
+                        .map(|c| {
+                            if cursor.x < within.width * 0.5 {
+                                c.left(cursor.x + gap)
+                            } else {
+                                c.right(within.width - cursor.x + gap)
+                            }
+                        })
+                        .map(|c| {
+                            if cursor.y < within.height * 0.5 {
+                                c.top(cursor.y + gap)
+                            } else {
+                                c.bottom(within.height - cursor.y + gap)
+                            }
+                        });
 
-                Material::new("plot-tooltip-material", MaterialDepth::Overlay, surface)
-                    .corner_radii(Corners::all(cx.theme().radius))
-                    .into_any_element()
-            })).extend_beyond_window(cx))
+                    Material::new("plot-tooltip-material", MaterialDepth::Overlay, surface)
+                        .corner_radii(Corners::all(cx.theme().radius))
+                        .into_any_element()
+                }))
+                .extend_beyond_window(cx),
+            )
     }
 }
 

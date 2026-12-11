@@ -460,7 +460,14 @@ pub(super) fn render_top(
                 .map(|(group_ix, group)| {
                     group
                         .py_4()
-                        .render("", &options.with_group_ix(group_ix), navigation, window, cx)
+                        .render(
+                            "",
+                            &options.with_group_ix(group_ix),
+                            navigation,
+                            None,
+                            window,
+                            cx,
+                        )
                         .into_any_element()
                 })
                 .collect::<Vec<_>>();

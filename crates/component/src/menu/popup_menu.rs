@@ -13,8 +13,7 @@ use gpui::{
     DismissEvent, Edges, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
     InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Rems, Render, Role,
     ScrollHandle, SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, anchored,
-    canvas, deferred, div,
-    prelude::FluentBuilder, px, rems,
+    canvas, deferred, div, prelude::FluentBuilder, px, rems,
 };
 use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
 use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
@@ -1477,11 +1476,8 @@ impl PopupMenu {
                 .border_b(px(1.))
                 .border_color(cx.theme().divider)
                 .disabled(true),
-            PopupMenuItem::Label(label) => this
-                .presentational()
-                .disabled(true)
-                .cursor_default()
-                .child(
+            PopupMenuItem::Label(label) => {
+                this.presentational().disabled(true).cursor_default().child(
                     h_flex()
                         .flex_row_dir(cx)
                         .cursor_default()
@@ -1496,7 +1492,8 @@ impl PopupMenu {
                         .gap_x(ICON_GAP)
                         .children(Self::render_icon(has_left_icon, false, None, window, cx))
                         .child(div().flex_1().child(label.clone())),
-                ),
+                )
+            }
             PopupMenuItem::ElementItem {
                 render,
                 icon,
@@ -1811,7 +1808,7 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
-            .popover_style(cx)
+            .popover_material_style(cx)
             .when_some(self.menu_bg, |this, bg| this.bg(bg))
             .text_color(cx.theme().popover_foreground)
             // Anchored menus stay in the trigger's element tree, so a
@@ -1878,6 +1875,7 @@ impl Render for PopupMenu {
             surface,
         )
         .corner_radii(Corners::all(cx.theme().radius))
+        .frosted(true)
     }
 }
 
@@ -1891,12 +1889,16 @@ fn submenu_attachment(rtl: bool) -> (Anchor, Anchor) {
     }
 }
 
-/// What a submenu is attached to: its item, grown by the menu's padding and
-/// the gap to the submenu across, and by the submenu's padding up, so that its
-/// first item lines up with this one on either side.
+/// The border `popover_style` draws around a menu. It takes room in the
+/// layout, between a menu's edge and its padding.
+const SURFACE_BORDER: Pixels = px(1.);
+
+/// What a submenu is attached to: its item, grown by the menu's border and
+/// padding and the gap to the submenu across, and by the submenu's border and
+/// padding up, so that its first item lines up with this one on either side.
 fn submenu_target(item: Bounds<Pixels>, rem_size: Pixels) -> Bounds<Pixels> {
-    let across = rems(0.5).to_pixels(rem_size);
-    let up = rems(0.25).to_pixels(rem_size);
+    let across = rems(0.5).to_pixels(rem_size) + SURFACE_BORDER;
+    let up = rems(0.25).to_pixels(rem_size) + SURFACE_BORDER;
     item.extend(Edges {
         top: up,
         right: across,
@@ -2026,7 +2028,7 @@ mod tests {
             }),
         });
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         let menu = view.read_with(cx, |view, _| view.menu.clone());
         let materials = take_painted_materials();
@@ -2366,10 +2368,14 @@ mod tests {
     #[gpui::test]
     fn a_submenu_opens_on_the_side_with_room_for_it(cx: &mut gpui::TestAppContext) {
         let (menu, submenu, cx) = open_submenu(cx, 540.);
-        let parent = menu.read_with(cx, |menu, _| menu.bounds);
-        let (bounds, side) = submenu.read_with(cx, |menu, _| (menu.bounds, menu.side));
+        // A menu records its bounds inside its border; the gap is between
+        // the borders' outer edges.
+        let parent = menu.read_with(cx, |menu, _| menu.bounds.extend(Edges::all(SURFACE_BORDER)));
+        let (bounds, side) = submenu.read_with(cx, |menu, _| {
+            (menu.bounds.extend(Edges::all(SURFACE_BORDER)), menu.side)
+        });
 
-        assert_eq!(parent.right(), px(380.));
+        assert_eq!(parent.right(), px(382.));
         assert!(bounds.size.width < px(160.), "{bounds:?}");
         assert_eq!(
             bounds.left(),
@@ -2384,8 +2390,10 @@ mod tests {
     #[gpui::test]
     fn a_submenu_without_room_on_the_right_opens_on_the_left(cx: &mut gpui::TestAppContext) {
         let (menu, submenu, cx) = open_submenu(cx, 430.);
-        let parent = menu.read_with(cx, |menu, _| menu.bounds);
-        let (bounds, side) = submenu.read_with(cx, |menu, _| (menu.bounds, menu.side));
+        let parent = menu.read_with(cx, |menu, _| menu.bounds.extend(Edges::all(SURFACE_BORDER)));
+        let (bounds, side) = submenu.read_with(cx, |menu, _| {
+            (menu.bounds.extend(Edges::all(SURFACE_BORDER)), menu.side)
+        });
 
         assert_eq!(
             bounds.right(),
@@ -2423,7 +2431,8 @@ mod tests {
         let item = Bounds::new(point(px(104.), px(50.)), size(px(182.), px(26.)));
         assert_eq!(
             submenu_target(item, px(16.)),
-            Bounds::from_corners(point(px(96.), px(46.)), point(px(294.), px(80.)))
+            // 8px across and 4px up, plus the 1px border on each.
+            Bounds::from_corners(point(px(95.), px(45.)), point(px(295.), px(81.)))
         );
 
         let parent = Bounds::new(point(px(100.), px(20.)), size(px(190.), px(260.)));

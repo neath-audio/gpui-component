@@ -95,6 +95,10 @@ fn bounded_blur(value: f32) -> Pixels {
 /// renderer, so this is simply "as round as it goes".
 const RADIUS_FULL: Pixels = px(9999.);
 
+/// How much of the popover color a frosted popover surface keeps over its
+/// blurred backdrop.
+pub const FROSTED_OVERLAY_OPACITY: f32 = 0.8;
+
 /// How long a chart's data takes to draw in the first time it is painted.
 ///
 /// The mainstream chart libraries agree on about a second: ECharts, Chart.js
@@ -568,6 +572,28 @@ impl Theme {
     /// Whether the active theme explicitly enables glass.
     pub fn glass_active(&self) -> bool {
         self.translucency.window
+    }
+
+    /// Whether popover surfaces are frosted: a glass theme with an overlay
+    /// blur. Such a surface lets its backdrop through
+    /// ([`Self::overlay_surface`]) and its [`crate::Material`] puts a blur
+    /// or an opaque backing under it.
+    pub fn overlay_frosted(&self) -> bool {
+        let blur = self.overlay_blur();
+        blur.as_f32().is_finite() && blur > px(0.)
+    }
+
+    /// The fill of a popover surface mounted in a frosted overlay
+    /// [`crate::Material`]: the popover color, which keeps
+    /// [`FROSTED_OVERLAY_OPACITY`] of itself where the theme frosts its
+    /// overlays. Every other use of the popover color stays as the theme
+    /// gives it, so a surface with nothing put under it is never see-through.
+    pub fn overlay_surface(&self) -> ThemeToken {
+        if self.overlay_frosted() {
+            self.popover.opacity(FROSTED_OVERLAY_OPACITY).into()
+        } else {
+            self.tokens.popover
+        }
     }
 
     /// The active overlay backdrop blur radius.

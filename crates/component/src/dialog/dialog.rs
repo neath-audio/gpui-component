@@ -1893,7 +1893,7 @@ pub(crate) mod tests {
     fn a_button_shows_its_ring_once_tab_reaches_it(cx: &mut TestAppContext) {
         let cx = window(cx, size(px(1000.), px(800.)));
         let (cancel, ok) = cx.update(|_, cx| (cx.focus_handle(), cx.focus_handle()));
-        let (first, second) = (cancel.clone(), ok.clone());
+        let (first, second) = (cancel.clone(), ok);
         open(cx, move |dialog, _, _| {
             dialog.title("Delete?").child("body").footer(
                 div()

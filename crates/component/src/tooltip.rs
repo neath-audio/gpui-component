@@ -133,7 +133,7 @@ impl Render for Tooltip {
                 .h_flex()
                 .font_family(cx.theme().font_family.clone())
                 .when(!self.overlay_anchored, |this| this.m_3())
-                .popover_style(cx)
+                .popover_material_style(cx)
                 .justify_between()
                 .py_0p5()
                 .px_2()
@@ -169,7 +169,8 @@ impl Render for Tooltip {
                 MaterialDepth::Overlay,
                 surface,
             )
-            .corner_radii(corner_radii),
+            .corner_radii(corner_radii)
+            .frosted(true),
         )
     }
 }
@@ -1282,7 +1283,7 @@ mod material_tests {
         let (_, cx) = cx.add_window_view(|_, _| Tooltip::new("Custom").rounded(px(23.)));
 
         clear_painted_materials();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| crate::test_redraw(window, cx));
 
         let material = take_painted_materials()
             .into_iter()

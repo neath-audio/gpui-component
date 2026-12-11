@@ -3,7 +3,7 @@ use std::{rc::Rc, time::Duration};
 use crate::{
     ActiveTheme, AxisExt, IconName, Sizable, Size, StyledExt,
     checkbox::{checkbox_check_icon, unchecked_border_color},
-    h_flex, label,
+    label,
     styled::is_focus_visible,
     text::Text,
     tooltip::ComponentTooltip,

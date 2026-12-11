@@ -1,8 +1,7 @@
 use crate::StyledTypography as _;
 use gpui::{
     AnyElement, App, Axis, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement,
-    Rems,
-    SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder as _,
+    Rems, SharedString, Stateful, Styled, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::LogicalStyledExt as _;
 use rust_i18n::t;
@@ -82,6 +81,7 @@ pub enum SettingItem {
     },
     /// A row that opens a [`SettingSubPage`] over the current page.
     SubPage {
+        id: Option<ElementId>,
         title: SharedString,
         description: Option<Text>,
         keywords: Vec<SharedString>,
@@ -127,6 +127,7 @@ impl SettingItem {
     /// Search finds this row by its own text or by anything in the page's groups.
     pub fn sub_page(title: impl Into<SharedString>, page: SettingSubPage) -> Self {
         SettingItem::SubPage {
+            id: None,
             title: title.into(),
             description: None,
             keywords: Vec::new(),
@@ -193,21 +194,26 @@ impl SettingItem {
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         let id = Some(id.into());
         match &mut self {
-            SettingItem::Item { id: i, .. } => *i = id,
-            SettingItem::Element { id: i, .. } => *i = id,
+            SettingItem::Item { id: i, .. }
+            | SettingItem::Element { id: i, .. }
+            | SettingItem::SubPage { id: i, .. } => *i = id,
         }
         self
     }
 
     pub(super) fn item_id(&self) -> Option<&ElementId> {
         match self {
-            SettingItem::Item { id, .. } | SettingItem::Element { id, .. } => id.as_ref(),
+            SettingItem::Item { id, .. }
+            | SettingItem::Element { id, .. }
+            | SettingItem::SubPage { id, .. } => id.as_ref(),
         }
     }
 
     pub(super) fn title(&self) -> Option<SharedString> {
         match self {
-            SettingItem::Item { title, .. } => Some(title.clone()),
+            SettingItem::Item { title, .. } | SettingItem::SubPage { title, .. } => {
+                Some(title.clone())
+            }
             SettingItem::Element { .. } => None,
         }
     }
