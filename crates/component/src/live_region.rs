@@ -30,7 +30,7 @@ use gpui::{
 /// `.overflow_hidden()`.
 ///
 /// ```
-/// # mod gpui_kit { pub extern crate gpui_neath as component; }
+/// # mod gpui_kit { pub extern crate gpui_component as component; }
 /// use gpui::prelude::*;
 /// use gpui_kit::component::live_region::LiveRegion;
 ///
