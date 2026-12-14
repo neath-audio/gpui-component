@@ -75,7 +75,6 @@ pub(super) fn editor_popover(id: impl Into<ElementId>, cx: &App) -> Stateful<Div
         .flex_none()
         .occlude()
         .popover_style(cx)
-        .shadow_md()
         .text_ui_sm(cx)
         .p_1()
 }

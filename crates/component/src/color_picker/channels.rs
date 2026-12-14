@@ -1,11 +1,9 @@
 //! Lazily mounted HSLA controls. The model remains the full-precision source.
 
-use std::sync::Arc;
-
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontFeatures, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _,
-    Subscription, Window, div, px, rems,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, Styled as _, Subscription, Window, div,
+    px, rems,
 };
 use gpui_base::{Decrement, Increment, StepAction, actions::Confirm, step_value};
 use rust_i18n::t;
@@ -59,11 +57,6 @@ fn in_range(text: &str, index: usize) -> bool {
     text.trim()
         .parse::<f32>()
         .is_ok_and(|value| value.is_finite() && (0. ..=MAXIMA[index]).contains(&value))
-}
-
-/// Digits of equal width, so a number does not shift as its rail is dragged.
-fn tabular_figures() -> FontFeatures {
-    FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 struct Channels {
@@ -269,7 +262,9 @@ pub(super) fn panel(
                         .text_ui_size(TextSize::Small)
                         .disabled(disabled)
                         .text_right()
-                        .font_features(tabular_figures()),
+                        // Digits of equal width, so a number does not shift as
+                        // its rail is dragged.
+                        .font_features(crate::time::time_field::tabular_figures()),
                 );
             h_flex()
                 .debug_selector(move || format!("color-picker-channel-row-{index}"))

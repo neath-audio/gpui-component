@@ -1,9 +1,9 @@
 # gpui-fast-macos Neath patch
 
-Published package: `gpui-fast-macos` 0.1.22 from crates.io.
+Published package: `gpui-fast-macos` 0.1.23 from crates.io.
 
 - Upstream repository: https://github.com/longbridge/gpui-fast
-- Published crate SHA-256: `6179f1452b46e61bb81ea4d865293ff32f32b4e92b3f174864581cc56990f5bc`
+- Published crate SHA-256: `f5c6dbbe6012cd4cd0645f846b522a6ca65ebb434d0fdac8e31a9965c6b3d90e`
 - Changed files: `src/window.rs`, `src/fast/popup_host/mod.rs`
 - Added files: `src/fast/popup_host/material.rs`
 - License: Apache-2.0 (upstream's); the published license file is kept.

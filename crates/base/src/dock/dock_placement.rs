@@ -5,7 +5,7 @@
 //! the resize-handle chrome and collapsed/expanded presentation live in
 //! `crates/component`.
 
-use gpui::{Bounds, Pixels, Point, px};
+use gpui::{Bounds, Pixels, Point, Size, px, size};
 
 use crate::PANEL_MIN_SIZE;
 
@@ -22,6 +22,7 @@ pub struct DockSizing {
     area: Bounds<Pixels>,
     opposite_dock_size: Pixels,
     min_size: Pixels,
+    center_min_size: Size<Pixels>,
 }
 
 impl DockSizing {
@@ -31,6 +32,7 @@ impl DockSizing {
             area: Bounds::default(),
             opposite_dock_size: px(0.),
             min_size: PANEL_MIN_SIZE,
+            center_min_size: size(PANEL_MIN_SIZE, PANEL_MIN_SIZE),
         }
     }
 
@@ -71,6 +73,19 @@ impl DockSizing {
         self
     }
 
+    /// Set the minimum space reserved for the center region during a dock
+    /// resize drag.
+    ///
+    /// Defaults to [`PANEL_MIN_SIZE`] on each axis. Side docks read `width`;
+    /// bottom docks read `height`. Negative components are floored at zero.
+    pub(crate) fn with_center_min_size(mut self, center_min_size: Size<Pixels>) -> Self {
+        self.center_min_size = size(
+            center_min_size.width.max(px(0.)),
+            center_min_size.height.max(px(0.)),
+        );
+        self
+    }
+
     /// The dock size the pointer implies, before clamping.
     ///
     /// `DockPlacement::Center` names the canvas, which has no edge to measure
@@ -88,11 +103,11 @@ impl DockSizing {
         }
     }
 
-    /// Clamp a size into the range this dock may occupy: never below
-    /// this dock's minimum, and never so large it would squeeze the opposite
-    /// dock (if any) below `PANEL_MIN_SIZE` either. The `.max(self.min_size)`
-    /// on the computed maximum matters when the area itself is narrower than
-    /// both minimums combined — it keeps the clamp range non-empty.
+    /// Clamp an edge dock's size to the space available after reserving room
+    /// for the center and any opposite dock. The opposite dock is not resized
+    /// and the dragged dock keeps its own minimum (see [`Self::with_min_size`]),
+    /// so the center can end up below its reserve when the area is too small
+    /// for all three.
     ///
     /// `DockPlacement::Center` constrains nothing, so it hands the size back
     /// unchanged. See [`Self::size_from_pointer`] for why that variant is
@@ -100,9 +115,12 @@ impl DockSizing {
     pub fn clamp(&self, size: Pixels) -> Pixels {
         let max_size = match self.placement {
             DockPlacement::Left | DockPlacement::Right => {
-                (self.area.size.width - PANEL_MIN_SIZE - self.opposite_dock_size).max(self.min_size)
+                (self.area.size.width - self.center_min_size.width - self.opposite_dock_size)
+                    .max(self.min_size)
             }
-            DockPlacement::Bottom => (self.area.size.height - PANEL_MIN_SIZE).max(self.min_size),
+            DockPlacement::Bottom => {
+                (self.area.size.height - self.center_min_size.height).max(self.min_size)
+            }
             DockPlacement::Center => return size,
         };
         size.clamp(self.min_size, max_size)
@@ -122,19 +140,28 @@ pub struct Dock {
     collapsible: bool,
     size: Pixels,
     live_size: Option<Pixels>,
+    resize_start: Option<(Pixels, bool)>,
     resizing: bool,
     min_size: Pixels,
+    /// The size asked for at construction, kept until the first
+    /// [`Self::set_size`], so a host that lowers the minimum right after a
+    /// restore gets back a size between its minimum and [`PANEL_MIN_SIZE`].
+    restored_size: Option<Pixels>,
 }
 
 impl Dock {
+    /// A dock at `size`, floored like [`Self::set_size`]: a restored layout
+    /// can carry any size.
     pub fn new(size: Pixels) -> Self {
         Self {
             open: true,
             collapsible: true,
-            size,
+            size: size.max(PANEL_MIN_SIZE),
             live_size: None,
+            resize_start: None,
             resizing: false,
             min_size: PANEL_MIN_SIZE,
+            restored_size: Some(size),
         }
     }
 
@@ -163,8 +190,16 @@ impl Dock {
     }
 
     /// Floor for [`Self::set_size`]. Defaults to [`PANEL_MIN_SIZE`].
+    ///
+    /// [`Self::new`] floors a restored size at [`PANEL_MIN_SIZE`] before the
+    /// host can name its own minimum. Until the size is set again, a new
+    /// minimum is applied to the size that was restored, not to the floored
+    /// one.
     pub fn set_min_size(&mut self, min_size: Pixels) {
         self.min_size = min_size;
+        if let Some(restored) = self.restored_size {
+            self.size = restored.max(min_size);
+        }
     }
 
     /// Set the dock's size, never below [`Self::min_size`].
@@ -174,6 +209,7 @@ impl Dock {
     /// would collapse the dock to nothing, the skin clips the resize handle
     /// that would drag it back out, and the collapsed size persists.
     pub fn set_size(&mut self, size: Pixels) {
+        self.restored_size = None;
         self.size = size.max(self.min_size);
     }
 
@@ -186,6 +222,16 @@ impl Dock {
 
     pub(crate) fn set_live_size(&mut self, size: Option<Pixels>) {
         self.live_size = size;
+    }
+
+    /// Record the `(size, open)` a drag starts from, once per drag, so its
+    /// release can tell whether there is anything to persist.
+    pub(crate) fn begin_resize(&mut self) {
+        self.resize_start.get_or_insert((self.size, self.open));
+    }
+
+    pub(crate) fn take_resize_start(&mut self) -> Option<(Pixels, bool)> {
+        self.resize_start.take()
     }
 
     pub fn is_resizing(&self) -> bool {
@@ -296,6 +342,33 @@ mod dock_tests {
         );
     }
 
+    /// A layout saved with the dock at a product minimum below
+    /// [`PANEL_MIN_SIZE`] is restored before the host can name that minimum.
+    #[test]
+    fn a_restored_size_below_panel_min_size_returns_with_the_product_minimum() {
+        let mut dock = Dock::new(px(80.));
+        assert_eq!(
+            dock.size(),
+            PANEL_MIN_SIZE,
+            "floored until a minimum is named"
+        );
+        dock.set_min_size(px(80.));
+        assert_eq!(dock.size(), px(80.));
+
+        let mut dock = Dock::new(px(10.));
+        dock.set_min_size(px(80.));
+        assert_eq!(dock.size(), px(80.), "the product floor still applies");
+
+        let mut dock = Dock::new(px(80.));
+        dock.set_size(px(240.));
+        dock.set_min_size(px(80.));
+        assert_eq!(
+            dock.size(),
+            px(240.),
+            "a size set since the restore is kept"
+        );
+    }
+
     #[test]
     fn clamp_honors_a_product_minimum_below_panel_min_size() {
         let sizing = DockSizing::new(DockPlacement::Bottom)
@@ -311,5 +384,27 @@ mod dock_tests {
             PANEL_MIN_SIZE,
             "the default floor stays PANEL_MIN_SIZE"
         );
+    }
+
+    #[test]
+    fn center_min_size_caps_side_and_bottom_docks_by_axis() {
+        let center_min = size(px(400.), px(250.));
+        let side = DockSizing::new(DockPlacement::Left)
+            .with_area_width(px(1000.))
+            .with_opposite_dock_size(px(150.))
+            .with_center_min_size(center_min);
+        assert_eq!(side.clamp(px(800.)), px(450.));
+
+        let bottom = DockSizing::new(DockPlacement::Bottom)
+            .with_area_height(px(600.))
+            .with_center_min_size(center_min);
+        assert_eq!(bottom.clamp(px(500.)), px(350.));
+
+        // When the area is smaller than the configured minimum, the dock still
+        // keeps its own PANEL_MIN_SIZE floor.
+        let tight = DockSizing::new(DockPlacement::Right)
+            .with_area_width(px(300.))
+            .with_center_min_size(center_min);
+        assert_eq!(tight.clamp(px(250.)), PANEL_MIN_SIZE);
     }
 }

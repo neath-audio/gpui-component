@@ -3,7 +3,7 @@ use crate::{
     BoolExt, MacDisplay, NSRange, NSStringExt, TISCopyCurrentKeyboardInputSource,
     TISGetInputSourceProperty, WindowFrameSource, events::platform_input_from_native,
     kTISPropertyInputSourceIsASCIICapable, kTISPropertyInputSourceType, kTISTypeKeyboardInputMode,
-    ns_string, renderer,
+    main_thread_marker, ns_string, renderer,
 };
 use anyhow::Result;
 use block2::RcBlock;
@@ -27,7 +27,7 @@ use core_foundation_sys::number::{CFBooleanGetValue, CFBooleanRef};
 use core_graphics::display::CGDirectDisplayID;
 use ctor::ctor;
 use futures::channel::oneshot;
-use gpui_apple::display_link::DisplayLinkFrames;
+use gpui_platform_apple::display_link::DisplayLinkFrames;
 use gpui_util::ResultExt;
 use objc2::{
     AnyThread, MainThreadMarker, Message, class, msg_send,
@@ -45,10 +45,10 @@ use objc2_app_kit::{
     NSButton, NSColor, NSDragOperation, NSDraggingContext, NSDraggingImageComponent,
     NSDraggingImageComponentIconKey, NSDraggingItem, NSEventModifierFlags, NSEventType,
     NSPasteboardWriting, NSRequestUserAttentionType, NSScreen, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSViewLayerContentsRedrawPolicy, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectState, NSWindow, NSWindowAnimationBehavior,
-    NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState, NSWindowOrderingMode,
-    NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
+    NSTrackingAreaOptions, NSView, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSWindow,
+    NSWindowAnimationBehavior, NSWindowButton, NSWindowCollectionBehavior, NSWindowOcclusionState,
+    NSWindowOrderingMode, NSWindowStyleMask, NSWindowTitleVisibility, NSWorkspace,
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
@@ -102,7 +102,7 @@ const NSFloatingWindowLevel: NSInteger = 3;
 #[allow(non_upper_case_globals)]
 const NSPopUpWindowLevel: NSInteger = 101;
 #[derive(PartialEq)]
-pub enum UserTabbingPreference {
+pub(crate) enum UserTabbingPreference {
     Never,
     Always,
     InFullScreen,
@@ -593,10 +593,12 @@ struct SimpleFullscreenAppState {
 
 static SIMPLE_FULLSCREEN_APP_STATE: Mutex<Option<SimpleFullscreenAppState>> = Mutex::new(None);
 
-unsafe fn push_simple_fullscreen_presentation_options() {
+fn push_simple_fullscreen_presentation_options(_: MainThreadMarker) {
     let mut app_state = SIMPLE_FULLSCREEN_APP_STATE.lock();
     match app_state.as_mut() {
         Some(app_state) => app_state.window_count += 1,
+        // SAFETY: the marker proves this runs on the main thread, where AppKit allows
+        // reading and setting the application's presentation options.
         None => unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let saved_presentation_options: NSUInteger = msg_send![app, presentationOptions];
@@ -613,11 +615,13 @@ unsafe fn push_simple_fullscreen_presentation_options() {
     }
 }
 
-unsafe fn pop_simple_fullscreen_presentation_options() {
+fn pop_simple_fullscreen_presentation_options(_: MainThreadMarker) {
     let mut app_state = SIMPLE_FULLSCREEN_APP_STATE.lock();
     if let Some(state) = app_state.as_mut() {
         state.window_count = state.window_count.saturating_sub(1);
         if state.window_count == 0 {
+            // SAFETY: the marker proves this runs on the main thread, where AppKit allows
+            // setting the application's presentation options.
             unsafe {
                 let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
                 let _: () = msg_send![
@@ -634,16 +638,17 @@ unsafe fn apply_simple_fullscreen_plan(
     native_window: *mut AnyObject,
     native_view: *mut AnyObject,
     plan: SimpleFullscreenPlan,
+    marker: MainThreadMarker,
 ) {
     unsafe {
         match plan {
             SimpleFullscreenPlan::Exit(saved) => {
-                pop_simple_fullscreen_presentation_options();
+                pop_simple_fullscreen_presentation_options(marker);
                 let _: () = msg_send![native_window, setStyleMask: saved.style_mask];
                 let _: () = msg_send![native_window, setFrame: saved.frame, display: Bool::YES];
             }
             SimpleFullscreenPlan::Enter { screen_frame } => {
-                push_simple_fullscreen_presentation_options();
+                push_simple_fullscreen_presentation_options(marker);
                 let _: () = msg_send![native_window, setStyleMask: NSWindowStyleMask::Borderless];
                 let _: () = msg_send![native_window, setFrame: screen_frame, display: Bool::YES];
             }
@@ -669,7 +674,6 @@ pub(crate) enum FrameSource {
 pub(crate) struct MacWindowState {
     pub(crate) handle: AnyWindowHandle,
     pub(crate) foreground_executor: ForegroundExecutor,
-    background_executor: BackgroundExecutor,
     pub(crate) native_window: *mut AnyObject,
     pub(crate) native_view: NonNull<AnyObject>,
     pub(crate) fast_composition: crate::fast::composition::MacComposition,
@@ -1026,10 +1030,10 @@ pub(crate) struct MacWindow(
 );
 
 impl MacWindow {
-    pub fn open(
+    pub(crate) fn open(
         handle: AnyWindowHandle,
         WindowParams {
-            bounds,
+            window_bounds,
             titlebar,
             kind,
             is_movable,
@@ -1046,12 +1050,12 @@ impl MacWindow {
         }: WindowParams,
         cursor_visible: Arc<AtomicBool>,
         foreground_executor: ForegroundExecutor,
-        background_executor: BackgroundExecutor,
         renderer_context: renderer::Context,
         marker: MainThreadMarker,
     ) -> Result<Self> {
         let (focus, show, fast_popup) = crate::fast::anchored_popup::prepare(&kind, focus, show);
         let fast_renderer_context = renderer_context.clone();
+        let bounds = window_bounds.get_bounds();
         autoreleasepool(|_| unsafe {
             let renderer = renderer::new_renderer(renderer_context, false, use_display_p3)?;
             let allows_automatic_window_tabbing = tabbing_identifier.is_some();
@@ -1096,15 +1100,17 @@ impl MacWindow {
                 }
             };
 
+            // `None` without any screens, e.g. without a window server connection.
             let display = display_id
                 .and_then(MacDisplay::find_by_id)
-                .unwrap_or_else(MacDisplay::primary);
+                .or_else(MacDisplay::primary);
 
             let mut target_screen = None;
             let screens = NSScreen::screens(marker);
             for screen in screens.iter() {
-                if display_id_for_screen(Retained::as_ptr(&screen).cast_mut().cast())
-                    == Some(display.0)
+                if display.is_some()
+                    && display_id_for_screen(Retained::as_ptr(&screen).cast_mut().cast())
+                        == display.as_ref().map(|display| display.0)
                 {
                     target_screen = Some(screen);
                 }
@@ -1113,12 +1119,15 @@ impl MacWindow {
             let screen_frame = target_screen
                 .as_ref()
                 .map_or_default(|screen| screen.frame());
+            let display_height = display.as_ref().map_or_else(
+                || px(screen_frame.size.height as f32),
+                |display| display.bounds().size.height,
+            );
 
             let window_rect = NSRect::new(
                 NSPoint::new(
                     screen_frame.origin.x + bounds.origin.x.as_f32() as f64,
-                    screen_frame.origin.y
-                        + (display.bounds().size.height - bounds.origin.y).as_f32() as f64,
+                    screen_frame.origin.y + (display_height - bounds.origin.y).as_f32() as f64,
                 ),
                 NSSize::new(
                     bounds.size.width.as_f32() as f64,
@@ -1190,7 +1199,6 @@ impl MacWindow {
                 Mutex::new(MacWindowState {
                     handle,
                     foreground_executor,
-                    background_executor,
                     native_window,
                     native_view: native_view_ptr,
                     fast_composition: crate::fast::composition::MacComposition::new(
@@ -1299,10 +1307,28 @@ impl MacWindow {
             native_view,
             setLayerContentsRedrawPolicy: NSViewLayerContentsRedrawPolicy::DuringViewResize
             ];
+            // A frame drawn at a size the window has since left is shown at
+            // the top left rather than stretched to the new size, which shakes
+            // the content while the window is resized. AppKit sets the layer's
+            // contents gravity from this, so setting it on the layer has no effect.
+            let _: () = msg_send![
+            native_view,
+            setLayerContentsPlacement: NSViewLayerContentsPlacement::TopLeft
+            ];
 
             let native_view: *mut AnyObject = msg_send![native_view, autorelease];
             let _: () = msg_send![content_view, addSubview: native_view];
             let _: Bool = msg_send![native_window, makeFirstResponder: native_view];
+
+            // Zoom a window opened maximized before anything orders it front. AppKit
+            // animates `zoom:` only for a visible window.
+            // Position it first, so that it zooms on the right screen and is restored
+            // to the right place.
+            let is_maximized = matches!(window_bounds, WindowBounds::Maximized(_));
+            if is_maximized {
+                let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+                let _: () = msg_send![native_window, zoom: ptr::null_mut::<AnyObject>()];
+            }
 
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let main_window: *mut AnyObject = msg_send![app, mainWindow];
@@ -1401,7 +1427,10 @@ impl MacWindow {
             // Although we already specified the position using `initWithContentRect_styleMask_backing_defer_screen_`,
             // the window position might be incorrect if the main screen (the screen that contains the window that has focus)
             //  is different from the primary screen.
-            let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+            // A maximized window was positioned before it was zoomed.
+            if !is_maximized {
+                let _: () = msg_send![native_window, setFrameTopLeftPoint: window_rect.origin];
+            }
             {
                 let mut window_state = window.0.lock();
                 window_state.move_traffic_light();
@@ -1412,7 +1441,7 @@ impl MacWindow {
         })
     }
 
-    pub fn active_window() -> Option<AnyWindowHandle> {
+    pub(crate) fn active_window() -> Option<AnyWindowHandle> {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let main_window: *mut AnyObject = msg_send![app, mainWindow];
@@ -1429,7 +1458,7 @@ impl MacWindow {
         }
     }
 
-    pub fn ordered_windows() -> Vec<AnyWindowHandle> {
+    pub(crate) fn ordered_windows() -> Vec<AnyWindowHandle> {
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let windows: *mut AnyObject = msg_send![app, orderedWindows];
@@ -1448,7 +1477,7 @@ impl MacWindow {
         }
     }
 
-    pub fn get_user_tabbing_preference() -> Option<UserTabbingPreference> {
+    pub(crate) fn get_user_tabbing_preference() -> Option<UserTabbingPreference> {
         unsafe {
             let defaults: *mut AnyObject = msg_send![class!(NSUserDefaults), standardUserDefaults];
             let domain = ns_string("NSGlobalDomain");
@@ -1461,13 +1490,7 @@ impl MacWindow {
                 ptr::null_mut::<AnyObject>()
             };
 
-            let value_str = if !value.is_null() {
-                CStr::from_ptr(msg_send![value, UTF8String]).to_string_lossy()
-            } else {
-                "".into()
-            };
-
-            match value_str.as_ref() {
+            match value.to_str() {
                 "manual" => Some(UserTabbingPreference::Never),
                 "always" => Some(UserTabbingPreference::Always),
                 _ => Some(UserTabbingPreference::InFullScreen),
@@ -2122,6 +2145,7 @@ impl PlatformWindow for MacWindow {
 
     fn toggle_simple_fullscreen(&self) {
         let state = self.0.clone();
+        let marker = self.1;
         let (foreground_executor, closed) = {
             let this = self.0.lock();
             (this.foreground_executor.clone(), this.closed.clone())
@@ -2138,7 +2162,9 @@ impl PlatformWindow for MacWindow {
                         )
                     };
                     if let Some(plan) = plan {
-                        unsafe { apply_simple_fullscreen_plan(native_window, native_view, plan) };
+                        unsafe {
+                            apply_simple_fullscreen_plan(native_window, native_view, plan, marker)
+                        };
                     }
                 })
             })
@@ -2273,6 +2299,7 @@ impl PlatformWindow for MacWindow {
         native_views::scene_drawn(&mut this, scene);
         crate::fast::anchored_popup::drawn(&this);
         this.renderer.draw(scene);
+        crate::fast::missed_present::after_draw(&this, self.2.as_ref());
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
@@ -2454,13 +2481,7 @@ impl PlatformWindow for MacWindow {
                             ptr::null_mut::<AnyObject>()
                         };
 
-                        let action_str = if !action.is_null() {
-                            CStr::from_ptr(msg_send![action, UTF8String]).to_string_lossy()
-                        } else {
-                            "".into()
-                        };
-
-                        match action_str.as_ref() {
+                        match action.to_str() {
                             "None" => {
                                 // "Do Nothing" selected, so do no action
                             }
@@ -2874,7 +2895,10 @@ extern "C" fn handle_key_up(this: &AnyObject, _: Sel, native_event: *mut AnyObje
 ///    that map keys directly without composition.
 /// 2. The source is not ASCII-capable, which excludes modes like Japanese Romaji that
 ///    produce ASCII characters and should allow multi-stroke keybindings like `jj`.
-unsafe fn is_ime_input_source_active() -> bool {
+fn is_ime_input_source_active(_: MainThreadMarker) -> bool {
+    // SAFETY: the marker proves this runs on the main thread, which Text Input Sources
+    // requires. The copied source is checked for null and released once, and the
+    // properties read from it are borrowed and checked for null before use.
     unsafe {
         let source = TISCopyCurrentKeyboardInputSource();
         if source.is_null() {
@@ -2970,7 +2994,7 @@ extern "C" fn handle_key_event(
                 && !key_down_event.keystroke.modifiers.control
                 && !key_down_event.keystroke.modifiers.function
                 && !key_down_event.keystroke.modifiers.platform
-                && unsafe { is_ime_input_source_active() }
+                && main_thread_marker().is_some_and(is_ime_input_source_active)
                 && with_input_handler(this, |input_handler| {
                     input_handler.query_prefers_ime_for_printable_keys()
                 })
@@ -3156,10 +3180,25 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
         match &event {
             PlatformInput::MouseDown(_) => {
                 drop(lock);
-                unsafe {
-                    let input_context: *mut AnyObject = msg_send![this, inputContext];
-                    if !input_context.is_null() {
-                        let _: Bool = msg_send![input_context, handleEvent: native_event];
+                let input_context: *mut AnyObject = unsafe { msg_send![this, inputContext] };
+                if !input_context.is_null() {
+                    let handled_by_input_method: Bool =
+                        unsafe { msg_send![input_context, handleEvent: native_event] };
+                    // Input methods keep composing through clicks they don't consume, so the next
+                    // keystroke would re-insert the whole composition at the stale position. End
+                    // it here, like the Linux backends do.
+                    // The input method is told first so that anything it commits in response
+                    // still replaces the marked range rather than landing next to it.
+                    if !handled_by_input_method.as_bool()
+                        && with_input_handler(this, |input_handler| {
+                            input_handler.marked_text_range().is_some()
+                        })
+                        .unwrap_or(false)
+                    {
+                        unsafe {
+                            let _: () = msg_send![input_context, discardMarkedText];
+                        }
+                        with_input_handler(this, |input_handler| input_handler.unmark_text());
                     }
                 }
                 lock = window_state.as_ref().lock();
@@ -3181,7 +3220,7 @@ pub(crate) extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_even
                             weak_window_state,
                             lock.synthetic_drag_counter,
                             event.clone(),
-                            lock.background_executor.clone(),
+                            executor.background_executor(),
                         ))
                         .detach();
                 }
@@ -3447,7 +3486,7 @@ fn report_display_change(window_state: &Rc<Mutex<MacWindowState>>) {
 }
 
 extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *mut AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let lock = window_state.lock();
     let is_active = lock.native_window().isKeyWindow();
@@ -3564,8 +3603,10 @@ extern "C" fn close_window(this: &AnyObject, _: Sel) {
         if let Some(native_view) = native_view {
             crate::quick_look::window_will_close(native_view.as_ref());
         }
-        if simple_fullscreen_state.is_some() {
-            pop_simple_fullscreen_presentation_options();
+        if simple_fullscreen_state.is_some()
+            && let Some(marker) = main_thread_marker()
+        {
+            pop_simple_fullscreen_presentation_options(marker);
         }
 
         if let Some(callback) = close_callback {
@@ -3627,7 +3668,7 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
 }
 
 extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     if let Some(mut callback) = lock.request_frame_callback.take() {
@@ -3676,7 +3717,7 @@ extern "C" fn step(view: *mut c_void) {
 }
 
 fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let mut lock = window_state.lock();
     let FrameSource::View(frames) = &lock.frame_source else {
         return;
@@ -3685,11 +3726,13 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let Some(mut callback) = lock.request_frame_callback.take() else {
         return;
     };
+    let fast_require_presentation = crate::fast::missed_present::require_presentation(&lock);
     drop(lock);
     frames.begin_frame();
     callback(RequestFrameOptions {
         signal_at,
         signal_source: FrameRequestSource::NativeCallback,
+        require_presentation: fast_require_presentation,
         ..Default::default()
     });
     window_state.lock().request_frame_callback = Some(callback);
@@ -3701,7 +3744,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 /// for the next `CADisplayLink` tick, as long as GPUI has not already presented
 /// since the previous tick.
 fn draw_after_input(this: &AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     let FrameSource::View(view_link) = &lock.frame_source else {
@@ -4033,11 +4076,7 @@ fn external_paths_from_event(dragging_info: *mut AnyObject) -> Option<ExternalPa
         unsafe { msg_send![pasteboard, propertyListForType: NSFilenamesPboardType] };
     let filenames = unsafe { filenames.as_ref() }?;
     for file in filenames {
-        let path = unsafe {
-            let f = file.UTF8String();
-            CStr::from_ptr(f).to_string_lossy().into_owned()
-        };
-        paths.push(PathBuf::from(path))
+        paths.push(PathBuf::from(file.to_string()))
     }
     Some(ExternalPaths(paths))
 }

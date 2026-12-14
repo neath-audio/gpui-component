@@ -14,16 +14,18 @@ mod pasteboard;
 mod quick_look;
 mod system_notifications;
 
-#[cfg(feature = "screen-capture")]
-mod screen_capture;
+use gpui_platform_apple::metal_renderer as renderer;
 
-use gpui_apple::metal_renderer as renderer;
+/// The CoreText text system, for code that needs one without a [`MacPlatform`], which can only
+/// be created on the main thread.
+#[cfg(feature = "font-kit")]
+pub use gpui_platform_apple::AppleTextSystem;
 
 pub mod metal_renderer {
-    pub use gpui_apple::metal_renderer::SurfaceBounds;
+    pub use gpui_platform_apple::metal_renderer::SurfaceBounds;
 
-    #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
-    pub use gpui_apple::metal_renderer::MetalHeadlessRenderer;
+    #[cfg(any(test, feature = "headless-renderer"))]
+    pub use gpui_platform_apple::metal_renderer::MetalHeadlessRenderer;
 }
 
 mod platform;
@@ -40,7 +42,7 @@ use std::{ffi::CStr, ops::Range};
 
 pub(crate) use display::*;
 pub(crate) use display_link::*;
-pub(crate) use gpui_apple::{AppleActivity, AppleDispatcher, main_thread_marker};
+pub(crate) use gpui_platform_apple::{AppleActivity, AppleDispatcher, main_thread_marker};
 pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
@@ -80,8 +82,8 @@ impl NSStringExt for *mut AnyObject {
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
 struct NSRange {
-    pub location: NSUInteger,
-    pub length: NSUInteger,
+    location: NSUInteger,
+    length: NSUInteger,
 }
 
 impl NSRange {

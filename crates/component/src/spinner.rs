@@ -259,4 +259,36 @@ mod tests {
     fn the_rotating_icon_is_the_default() {
         assert_eq!(Spinner::new().variant, SpinnerVariant::Icon);
     }
+
+    /// A back easing leaves `0..=1` near its end. A rotation is periodic, but
+    /// `percentage` only accepts a fraction of one turn, so an overshooting
+    /// easing must stay inside that range instead of tripping its assertion.
+    #[gpui::test]
+    fn an_overshooting_easing_stays_within_one_turn(cx: &mut TestAppContext) {
+        use gpui::Context;
+
+        fn ease_out_back(t: f32) -> f32 {
+            const C1: f32 = 1.70158;
+            const C3: f32 = C1 + 1.;
+            1. + C3 * (t - 1.).powi(3) + C1 * (t - 1.).powi(2)
+        }
+
+        struct OvershootHost;
+
+        impl Render for OvershootHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                Spinner::new().ease(ease_out_back)
+            }
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| OvershootHost);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        // Halfway through the 0.8 s cycle the back curve is past 1.
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+    }
 }

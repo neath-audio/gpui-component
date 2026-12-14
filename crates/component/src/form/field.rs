@@ -1,5 +1,5 @@
 use crate::StyledTypography as _;
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, TestTextExt as _};
 use std::rc::Rc;
 
 use gpui::{
@@ -8,7 +8,9 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::{ActiveTheme as _, AxisExt, Size, StyledExt, h_flex, v_flex};
+use crate::{
+    ActiveTheme as _, AxisExt, Icon, IconName, Sizable as _, Size, StyledExt, h_flex, v_flex,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct FieldProps {
@@ -87,6 +89,7 @@ pub struct Field {
     label: Option<FieldBuilder>,
     label_indent: bool,
     description: Option<FieldBuilder>,
+    error: Option<SharedString>,
     /// Used to render the actual form field, e.g.: Input, Switch...
     children: Vec<AnyElement>,
     visible: bool,
@@ -106,6 +109,7 @@ impl Field {
             style: StyleRefinement::default(),
             label: None,
             description: None,
+            error: None,
             children: Vec::new(),
             visible: true,
             required: false,
@@ -160,6 +164,17 @@ impl Field {
         self.description = Some(FieldBuilder::Element(Rc::new(move |window, cx| {
             description(window, cx).into_any_element()
         })));
+        self
+    }
+
+    /// Shows a validation error for the field, such as "Enter a valid address".
+    ///
+    /// The error takes the place of the description while it is set, and is
+    /// drawn in the danger color with an icon, so it does not rely on color
+    /// alone. Pass it only while the value is invalid, for example with
+    /// `.when_some(error, |field, error| field.error(error))`.
+    pub fn error(mut self, error: impl Into<SharedString>) -> Self {
+        self.error = Some(error.into());
         self
     }
 
@@ -342,14 +357,26 @@ impl RenderOnce for Field {
                             wrap_label(label_width),
                         )
                     })
-                    .when_some(self.description, |this, builder| {
-                        this.child(
-                            div()
+                    .map(|this| match self.error {
+                        Some(error) => this.child(
+                            h_flex()
+                                .flex_row_dir(cx)
                                 .min_w_0()
+                                .gap_1()
                                 .text_ui_sm(cx)
-                                .text_color(cx.theme().muted_foreground)
-                                .child(builder.render(window, cx)),
-                        )
+                                .text_color(cx.theme().danger)
+                                .child(Icon::new(IconName::CircleX).xsmall())
+                                .child(div().min_w_0().child(error.clone()).test_text(error)),
+                        ),
+                        None => this.when_some(self.description, |this, builder| {
+                            this.child(
+                                div()
+                                    .min_w_0()
+                                    .text_ui_sm(cx)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(builder.render(window, cx)),
+                            )
+                        }),
                     }),
             )
     }

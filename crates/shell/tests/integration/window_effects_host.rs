@@ -231,7 +231,8 @@ export default class App extends View {
         window.draw(cx).clear(cx)
     });
     assert!(builds().iter().any(|item| item == "dialog-lazy"));
-    context.update(|window, cx| window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx));
+    context
+        .update(|window, cx| window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx));
 
     assert!(!builds().iter().any(|item| item == "sheet-lazy"));
     context.simulate_click(point(px(80.), px(50.)), Modifiers::default());
@@ -255,7 +256,8 @@ export default class App extends View {
 
     context.simulate_click(point(px(80.), px(84.)), Modifiers::default());
     context.update(|window, cx| assert!(window.has_active_dialog(cx)));
-    context.update(|window, cx| window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx));
+    context
+        .update(|window, cx| window.dispatch_action(Box::new(gpui_component::dialog::Cancel), cx));
 
     context.simulate_click(point(px(80.), px(118.)), Modifiers::default());
     context.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));

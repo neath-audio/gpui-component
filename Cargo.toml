@@ -56,13 +56,13 @@ resolver = "2"
 edition = "2024"
 
 [workspace.dependencies]
-gpui-kit = { path = "crates/kit", version = "0.13.0" }
-gpui-component = { path = "crates/component", version = "0.13.0", default-features = false }
-gpui-base = { path = "crates/base", version = "0.13.0", default-features = false }
-gpui-component-macros = { path = "crates/component-macros", version = "0.13.0" }
-gpui-kit-assets = { path = "crates/assets", version = "0.13.0", default-features = false }
-gpui-fps = { path = "crates/fps", version = "0.13.0", default-features = false }
-gpui-webview = { path = "crates/webview", version = "0.13.0", default-features = false }
+gpui-kit = { path = "crates/kit", version = "1.0.0" }
+gpui-component = { path = "crates/component", version = "1.0.0", default-features = false }
+gpui-base = { path = "crates/base", version = "1.0.0", default-features = false }
+gpui-component-macros = { path = "crates/component-macros", version = "1.0.0" }
+gpui-kit-assets = { path = "crates/assets", version = "1.0.0", default-features = false }
+gpui-fps = { path = "crates/fps", version = "1.0.0", default-features = false }
+gpui-webview = { path = "crates/webview", version = "1.0.0", default-features = false }
 
 # Pin the official family together so Kit and direct GPUI users share one
 # runtime.
@@ -73,10 +73,22 @@ gpui_web = { package = "gpui_platform_web", version = "=0.3.0", default-features
 # Fast is optional; existing crates select it through their gpui-fast feature.
 # Explicit package fields make Cargo use these dependency keys as Rust crate names;
 # the packages declare the same library names as the pre backend.
-gpui-fast = { package = "gpui-fast", version = "0.1.22", features = ["windows-manifest-provided-by-host"] }
-gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.22", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
-gpui-fast-web = { package = "gpui-fast-web", version = "0.1.22", default-features = false }
-gpui_macros = { package = "gpui-macros", version = "0.3.0" }
+# No `windows-manifest-provided-by-host` on gpui-fast-platform here: an app built on Fast alone needs
+# Fast to embed the Windows manifest (Common Controls v6, DPI awareness).
+# Crates turn it on from their `gpui-pre` feature, where official GPUI embeds it.
+gpui-fast = { package = "gpui-fast", version = "0.1.23" }
+gpui-fast-platform = { package = "gpui-fast-platform", version = "0.1.23", default-features = false, features = ["font-kit", "wayland", "runtime_shaders"] }
+gpui-fast-web = { package = "gpui-fast-web", version = "0.1.23", default-features = false }
+# The Kit re-exports GPUI's macros from this snapshot instead of official
+# `gpui-macros`: its output names GPUI through the Kit (`::gpui_kit::`) when the
+# caller depends on gpui-kit, so `#[derive(Action)]`, `#[gpui_kit::test]` and the
+# rest resolve to the selected backend (official or Fast) in crates that do not
+# depend on GPUI themselves. Official `gpui-macros` emits `::gpui::` and would
+# bind to whichever `gpui` crate the caller happens to have, or none.
+# Otherwise the expansion matches `gpui-macros` 0.3.0, except that paths stay
+# relative (`gpui::`) in crates without gpui-kit and `#[bench]` names the
+# caller's own `criterion` crate.
+gpui_macros = { package = "gpui-pre-macros", version = "=0.3.16" }
 sum-tree = { package = "gpui_sum_tree", version = "=0.3.0" }
 reqwest = { version = "0.12.15", default-features = false, features = [
     "charset",

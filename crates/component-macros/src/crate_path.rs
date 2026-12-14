@@ -35,19 +35,17 @@ pub(crate) fn component() -> syn::Result<TokenStream> {
             let kit = found_crate_path(found);
             Ok(quote!(#kit::component))
         }
-        Err(kit_error) => {
-            crate_name("gpui-component")
-                .map(found_crate_path)
-                .map_err(|component_error| {
-                    syn::Error::new(
-                        Span::call_site(),
-                        format!(
-                            "IntoPlot requires a direct dependency on `gpui-kit` or `gpui-component`: \
+        Err(kit_error) => crate_name("gpui-component").map(found_crate_path).map_err(
+            |component_error| {
+                syn::Error::new(
+                    Span::call_site(),
+                    format!(
+                        "IntoPlot requires a direct dependency on `gpui-kit` or `gpui-component`: \
                          gpui-kit lookup failed: {kit_error}; gpui-component lookup failed: \
                          {component_error}"
-                        ),
-                    )
-                })
-        }
+                    ),
+                )
+            },
+        ),
     }
 }
