@@ -44,21 +44,19 @@ mod tests {
     use super::*;
     use gpui::div;
 
-    #[gpui::test]
-    fn a_custom_size_gives_the_initials_a_text_size_and_no_box(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            let mut initials =
-                div().avatar_text_size(Size::Size(px(32.)), crate::TextSize::Default.rems(cx));
-            let style = initials.style();
+    #[test]
+    fn a_custom_size_gives_the_initials_a_text_size_and_no_box() {
+        // A custom size derives its text from the avatar, not from the UI text size.
+        let mut initials = div().avatar_text_size(Size::Size(px(32.)), rems(1.));
+        let style = initials.style();
 
-            assert!(
-                style.text.font_size.is_some(),
-                "the initials scale with the avatar"
-            );
-            assert!(
-                style.size.width.is_none() && style.size.height.is_none(),
-                "the initials are as wide as their text, so both letters stay on one line"
-            );
-        });
+        assert!(
+            style.text.font_size.is_some(),
+            "the initials scale with the avatar"
+        );
+        assert!(
+            style.size.width.is_none() && style.size.height.is_none(),
+            "the initials are as wide as their text, so both letters stay on one line"
+        );
     }
 }

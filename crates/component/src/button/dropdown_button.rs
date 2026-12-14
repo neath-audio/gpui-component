@@ -358,7 +358,7 @@ mod tests {
     #[gpui::test]
     fn a_long_dropdown_menu_stays_on_screen_and_scrolls(cx: &mut gpui::TestAppContext) {
         use crate::menu::PopupMenuItem;
-        use gpui::{Context, Modifiers, MouseButton, Render, px};
+        use gpui::{Context, Modifiers, MouseButton, Render};
 
         const ITEMS: usize = 24;
 
@@ -399,10 +399,12 @@ mod tests {
                 window.viewport_size(),
             )
         });
-        // The menu caps itself to half the window, or 450px, plus its padding.
-        let cap = (viewport.height * 0.5).min(px(450.)) + px(10.);
+        // Neath: a menu uses the window's height before it scrolls
+        // (`scrollable_menu_uses_available_height_before_scrolling` in
+        // `popup_menu.rs`), so the cap is the window, not upstream's half of
+        // it or 450px.
         assert!(
-            menu.size.height <= cap,
+            menu.bottom() <= viewport.height,
             "a long menu is capped instead of running off the window, got {menu:?}"
         );
 

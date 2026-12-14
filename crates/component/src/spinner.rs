@@ -184,7 +184,13 @@ impl RenderOnce for Spinner {
                         .with_animation(
                             "circle",
                             Animation::new(self.speed).repeat().with_easing(self.easing),
-                            |this, delta| this.transform(Transformation::rotate(percentage(delta))),
+                            |this, delta| {
+                                // Easing may overshoot `0..=1`; `percentage`
+                                // accepts a fraction of one turn only.
+                                this.transform(Transformation::rotate(percentage(
+                                    delta.clamp(0., 1.),
+                                )))
+                            },
                         ),
                 )
                 .into_any_element();

@@ -360,8 +360,8 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use gpui::{
-        AppContext as _, Context, Corners, Modifiers, Render, StatefulInteractiveElement as _,
-        TestAppContext, VisualTestContext, point,
+        AppContext as _, Context, Corners, Modifiers, Render, TestAppContext, VisualTestContext,
+        point,
     };
 
     use super::*;

@@ -555,6 +555,8 @@ mod tests {
     fn a_radio_row_is_no_taller_than_its_label_line(cx: &mut gpui::TestAppContext) {
         use gpui::{Context, Render};
 
+        // Neath: a radio's first line is one `Label` line tall at every size
+        // (`label::LINE_HEIGHT`), not 1.25em of its own text as upstream's is.
         struct Harness;
 
         impl Render for Harness {
@@ -564,7 +566,7 @@ mod tests {
                         div()
                             .debug_selector(|| "line-xs".into())
                             .text_xs()
-                            .line_height(relative(1.25))
+                            .line_height(label::LINE_HEIGHT)
                             .child("Choose one"),
                     )
                     .child(Radio::new("xs").label("Choose one").with_size(Size::XSmall))
@@ -572,7 +574,7 @@ mod tests {
                         div()
                             .debug_selector(|| "line-sm".into())
                             .text_sm()
-                            .line_height(relative(1.25))
+                            .line_height(label::LINE_HEIGHT)
                             .child("Choose one"),
                     )
                     .child(Radio::new("sm").label("Choose one").with_size(Size::Small))
@@ -580,7 +582,7 @@ mod tests {
                         div()
                             .debug_selector(|| "line-md".into())
                             .text_sm()
-                            .line_height(relative(1.25))
+                            .line_height(label::LINE_HEIGHT)
                             .child("Choose one"),
                     )
                     .child(Radio::new("md").label("Choose one"))
@@ -588,7 +590,7 @@ mod tests {
                         div()
                             .debug_selector(|| "line-lg".into())
                             .text_base()
-                            .line_height(relative(1.25))
+                            .line_height(label::LINE_HEIGHT)
                             .child("Choose one"),
                     )
                     .child(Radio::new("lg").label("Choose one").with_size(Size::Large))
