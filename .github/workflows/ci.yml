@@ -127,7 +127,7 @@ jobs:
       - name: Install system dependencies
         run: script/bootstrap
       - name: Check without default features (tree-sitter disabled)
-        run: cargo check -p gpui-component --no-default-features --features gpui-pre --locked
+        run: cargo check -p gpui-neath --no-default-features --features gpui-pre --locked
       # Control callback, legacy alias, and Form contract tests on the same
       # feature set, so they reuse the build above.
       - name: Test without default features
@@ -258,14 +258,14 @@ jobs:
           cp Cargo.lock tests/fixtures/kit-only/Cargo.lock
           cargo test --manifest-path tests/fixtures/kit-only/Cargo.toml --no-default-features --features fast
       - name: Test Component with GPUI Fast
-        run: cargo test -p gpui-component --features gpui-fast,test-support --lib --locked
+        run: cargo test -p gpui-neath --features gpui-fast,test-support --lib --locked
       # The headless UI integration tests run on gpui-pre in the `test` job;
       # this runs them on Fast too, where focus and redraw differ. The skipped
       # test fails on Fast on main as well (a hovered row's content keeps
       # `foreground`) and is left out until that is fixed.
       - name: Test Component's UI integration with GPUI Fast
         run: >-
-          cargo test -p gpui-component --no-default-features --features gpui-fast
+          cargo test -p gpui-neath --no-default-features --features gpui-fast
           --test integration --locked --
           --skip accent_fill_rows::searchable_list_cursor_and_hover_rows_use_accent_foreground
       - name: Test WebView
@@ -343,7 +343,7 @@ jobs:
       - name: Check tree-sitter highlighting for WebAssembly
         run: |
           source script/wasm-cc-env
-          cargo check -p gpui-component --features tree-sitter-languages --target wasm32-unknown-unknown --locked
+          cargo check -p gpui-neath --features tree-sitter-languages --target wasm32-unknown-unknown --locked
 
   gpui-shell-core:
     name: GPUI Shell Core
@@ -375,7 +375,7 @@ jobs:
           cargo test -p gpui-shell --release --doc
       - name: Lint GPUI Shell
         run: cargo clippy -p gpui-shell --all-targets -- -D warnings
-      # The `components` feature is the only edge to `gpui-component`; the
+      # The `components` feature is the only edge to `gpui-neath`; the
       # runtime must still build without it.
       - name: Check GPUI Shell without the component catalog
         run: cargo check -p gpui-shell --no-default-features --features gpui-pre,quickjs

@@ -104,7 +104,7 @@ fn main() {
 
 ## Turning off the `assets` feature
 
-`gpui-kit` with `default-features = false, features = ["gpui-pre", "component"]` builds without its `assets` feature. `gpui-kit-assets` is still compiled because `gpui-component` uses its `IconName` and `IconNamed`, but without `rust-embed` or any icon data, and `gpui_kit::assets` is not exported.
+`gpui-kit` with `default-features = false, features = ["gpui-pre", "component"]` builds without its `assets` feature. `gpui-kit-assets` is still compiled because `gpui-neath` uses its `IconName` and `IconNamed`, but without `rust-embed` or any icon data, and `gpui_kit::assets` is not exported.
 
 Icons come from the `AssetSource` your app registers with `with_assets`. Register your own source to serve only the icons you ship; without a source, icons render blank.
 
@@ -340,6 +340,6 @@ On WebAssembly, `Assets::new(endpoint)` and `AllAssets::new(endpoint)` use the s
 
 [rust-embed]: https://docs.rs/rust-embed/latest/rust_embed/
 [IconName]: https://docs.rs/gpui-kit-assets/{{gpui_kit_version}}/gpui_kit_assets/enum.IconName.html
-[Icon]: https://docs.rs/gpui-component/latest/gpui_component/struct.Icon.html
+[Icon]: https://docs.rs/gpui-neath/latest/gpui_neath/struct.Icon.html
 [assets]: https://github.com/longbridge/gpui-kit/tree/main/crates/assets/assets/icons
 [gpui-kit-assets]: https://docs.rs/crate/gpui-kit-assets/{{gpui_kit_version}}

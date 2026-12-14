@@ -9,7 +9,7 @@ order: -13.5
 ## GPUI Kit 是 Zed GPUI 的 fork 吗？
 
 不是。GPUI Kit 是构建在 GPUI（Zed Industries 的 UI 框架）之上的框架，提供
-`gpui-base`、`gpui-component` 和 `gpui-shell`，不修改 GPUI 本身。GPUI Kit 由
+`gpui-base`、`gpui-neath` 和 `gpui-shell`，不修改 GPUI 本身。GPUI Kit 由
 Longbridge 开发，不是 Zed 官方项目。
 
 ## `gpui-pre-*` 包是什么？

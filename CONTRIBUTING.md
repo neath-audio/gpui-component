@@ -70,7 +70,7 @@ and is not a guarantee that the proposed change will be accepted.
 
 ## API Compatibility
 
-From 1.0, the published crates (`gpui-kit`, `gpui-base`, `gpui-component`,
+From 1.0, the published crates (`gpui-kit`, `gpui-base`, `gpui-neath`,
 `gpui-component-macros`, `gpui-kit-assets`, `gpui-webview`, `gpui-fps`,
 `gpui-shell`) follow semantic versioning. Every pull request is checked against
 these rules; the release notes of every version say how it affects applications.
