@@ -505,6 +505,13 @@ impl WindowsPlatform {
                         break;
                     };
                     for hwnd in all_windows.read().iter() {
+                        // Take the request before sampling visibility, even if the window
+                        // is hidden. Otherwise pending stays set after this wake is spent,
+                        // so the first request after reveal cannot wake the worker.
+                        let requested = crate::fast::frame_schedule::take_request(
+                            hwnd.as_raw(),
+                            &hwnd.fast_frame_request,
+                        );
                         let presentable = is_window_presentable(hwnd.as_raw());
                         if hwnd.presentable.swap(presentable, Ordering::Relaxed) != presentable {
                             unsafe {
@@ -521,14 +528,10 @@ impl WindowsPlatform {
                             // A hidden, minimized or cloaked window gets no
                             // frames until it can be seen, as `WindowVisibility::Hidden`
                             // promises, so don't latch a signal or invalidate it.
-                            // The first vsync that finds it presentable does both.
                             hwnd.frame_signal.take();
                             continue;
                         }
-                        if !crate::fast::frame_schedule::take_request(
-                            hwnd.as_raw(),
-                            &hwnd.fast_frame_request,
-                        ) {
+                        if !requested {
                             continue;
                         }
                         if let Some(signal_at) = signal_at {
