@@ -18,7 +18,7 @@ use gpui::{
     DragMoveEvent, Element, ElementId, Entity, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, InteractiveElement, IntoElement, KeyDownEvent, ListSizingBehavior,
     MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollStrategy,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Task, TextAlign,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled, Subscription, Task, TextAlign,
     UniformListScrollHandle, Window, div, point, prelude::FluentBuilder, px, size, uniform_list,
 };
 use rust_i18n::t;
@@ -158,6 +158,18 @@ impl TableVisibleRange {
     pub fn cols(&self) -> &Range<usize> {
         &self.cols
     }
+}
+
+/// A column held by its header.
+struct ColDrag {
+    /// Where the column was when it was picked up.
+    origin: usize,
+    /// Where it is now.
+    at: usize,
+    /// Whether the header has been painted since the column last moved.
+    settled: bool,
+    /// Ends the drag when its chip goes away.
+    _ended: Subscription,
 }
 
 /// Where a column resize started: the pointer's x at the press on the
@@ -481,10 +493,9 @@ pub struct TableState<D: TableDelegate> {
     /// this column are ignored until the next single press.
     fitted_col: Option<usize>,
 
-    /// The insertion gap index (`0..=cols_count`) while dragging a column
-    /// header: the dragged column will be inserted between the columns
-    /// `gap - 1` and `gap` on drop.
-    col_drag_gap: Option<usize>,
+    /// The column held by its header, which moves as the pointer passes its
+    /// neighbours and goes back unless it is let go over the header.
+    col_drag: Option<ColDrag>,
 
     /// The visible range of the rows and columns.
     visible_range: TableVisibleRange,
@@ -526,7 +537,7 @@ where
             resizing_col: None,
             resize_origin: None,
             fitted_col: None,
-            col_drag_gap: None,
+            col_drag: None,
             bounds: Bounds::default(),
             fixed_head_cols_bounds: Bounds::default(),
             fixed_right_head_cols_bounds: Bounds::default(),
@@ -1064,6 +1075,14 @@ where
     }
 
     fn prepare_col_groups(&mut self, cx: &mut Context<Self>) {
+        // A held column is known by its place, so it is let go of where it
+        // is when the delegate brings other columns or another order.
+        let held_keys: Option<Vec<SharedString>> = self.col_drag.as_ref().map(|_| {
+            self.col_groups
+                .iter()
+                .map(|group| group.column.key.clone())
+                .collect()
+        });
         self.col_groups = (0..self.delegate.columns_count(cx))
             .map(|col_ix| {
                 let column = self.delegate().column(col_ix, cx);
@@ -1082,6 +1101,22 @@ where
                     .iter()
                     .any(|group| group.column.key == *key && group.column.sort.is_some())
             });
+        }
+        if let Some(keys) = held_keys {
+            if self
+                .col_groups
+                .iter()
+                .map(|group| &group.column.key)
+                .eq(&keys)
+            {
+                // The new groups have no bounds until they are painted.
+                if let Some(drag) = &mut self.col_drag {
+                    drag.settled = false;
+                }
+                cx.notify();
+            } else {
+                self.col_drag = None;
+            }
         }
         self.rebuild_col_origins();
         self.update_header_layout(cx);
@@ -1901,6 +1936,58 @@ where
         cx.notify();
     }
 
+    /// Start moving the column at `col_ix` with the drag that shows `chip`.
+    fn begin_col_drag(
+        &mut self,
+        col_ix: usize,
+        chip: &Entity<DragColumn>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The chip lives as long as the drag, whichever way the drag ends: a
+        // drop on the header has let go of the column before this runs.
+        let ended = cx.observe_release_in(chip, window, |table, _, window, cx| {
+            table.drag_column_to(None, window, cx);
+            table.col_drag = None;
+        });
+        self.col_drag = Some(ColDrag {
+            origin: col_ix,
+            at: col_ix,
+            settled: true,
+            _ended: ended,
+        });
+    }
+
+    /// Move the held column to where a drop at the window coordinate `x` over
+    /// the header would put it, or back to where it started for `None`.
+    fn drag_column_to(&mut self, x: Option<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = &self.col_drag else {
+            return;
+        };
+        let at = drag.at;
+        let to_ix = match x {
+            None => drag.origin,
+            // A move leaves every column with the bounds of its old place
+            // until the header is painted again, so a pointer move before
+            // then would be answered from where the columns no longer are.
+            Some(_) if !drag.settled => return,
+            Some(x) => match self.drag_gap_at(x, at) {
+                Some(gap) if at < gap => gap - 1,
+                Some(gap) => gap,
+                None => return,
+            },
+        };
+        if to_ix == at {
+            return;
+        }
+
+        self.move_column(at, to_ix, window, cx);
+        if let Some(drag) = &mut self.col_drag {
+            drag.at = to_ix;
+            drag.settled = false;
+        }
+    }
+
     /// Resolve the insertion gap for a column-header drag at the window
     /// coordinate `x`, or `None` when dropping there would not move the
     /// dragged column at `drag_col_ix`.
@@ -2463,6 +2550,7 @@ where
         let col_group = self.col_groups.get(col_ix).expect("BUG: invalid col index");
 
         let movable = self.col_movable && col_group.column.movable;
+        let table = cx.weak_entity();
         let name = col_group.column.name.clone();
         let icon = col_group.column.icon.clone();
         let paddings = col_group.column.paddings;
@@ -2511,36 +2599,17 @@ where
                                 icon,
                                 width: col_group.width,
                             },
-                            |drag, _, _, cx| {
+                            move |drag, _, window, cx| {
                                 cx.stop_propagation();
-                                cx.new(|_| drag.clone())
+                                let chip = cx.new(|_| drag.clone());
+                                table
+                                    .update(cx, |table, cx| {
+                                        table.begin_col_drag(drag.col_ix, &chip, window, cx)
+                                    })
+                                    .ok();
+                                chip
                             },
                         )
-                    })
-                    .map(|this| {
-                        // Draw the insertion indicator on the left edge of the gap
-                        // column, or on the right edge of the last column for the
-                        // trailing gap. Use an absolutely positioned overlay instead
-                        // of a border, to avoid shifting the cell content.
-                        let last_gap = col_ix + 1 == self.col_groups.len();
-                        match self.col_drag_gap {
-                            Some(gap)
-                                if cx.has_active_drag()
-                                    && (gap == col_ix || (last_gap && gap == col_ix + 1)) =>
-                            {
-                                let right_side = gap == col_ix + 1;
-                                this.relative().child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .w(px(2.))
-                                        .map(|d| if right_side { d.right_0() } else { d.left_0() })
-                                        .bg(cx.theme().drag_border),
-                                )
-                            }
-                            _ => this,
-                        }
                     }),
             )
             // resize handle cell right side
@@ -2679,33 +2748,23 @@ where
                 this.rounded_tl(radius).rounded_tr(radius)
             })
             .refine_style(&style)
-            .on_drag_move(cx.listener(|table, e: &DragMoveEvent<DragColumn>, _, cx| {
-                let drag = e.drag(cx);
-                let (drag_entity_id, drag_col_ix) = (drag.entity_id, drag.col_ix);
+            .on_drag_move(
+                cx.listener(|table, e: &DragMoveEvent<DragColumn>, window, cx| {
+                    if e.drag(cx).entity_id != cx.entity_id() {
+                        return;
+                    }
 
-                let gap =
-                    if drag_entity_id == cx.entity_id() && e.bounds.contains(&e.event.position) {
-                        table.drag_gap_at(e.event.position.x, drag_col_ix)
-                    } else {
-                        None
-                    };
-
-                if table.col_drag_gap != gap {
-                    table.col_drag_gap = gap;
-                    cx.notify();
+                    // The column follows the pointer along the header and
+                    // goes back while the pointer is anywhere else.
+                    let over_header = e.bounds.contains(&e.event.position);
+                    table.drag_column_to(over_header.then_some(e.event.position.x), window, cx);
+                }),
+            )
+            .on_drop(cx.listener(|table, drag: &DragColumn, _, cx| {
+                // The column is already where it was let go.
+                if drag.entity_id == cx.entity_id() {
+                    table.col_drag = None;
                 }
-            }))
-            .on_drop(cx.listener(|table, drag: &DragColumn, window, cx| {
-                if drag.entity_id != cx.entity_id() {
-                    return;
-                }
-
-                // Insert the dragged column into the indicated gap.
-                let Some(gap) = table.col_drag_gap.take() else {
-                    return;
-                };
-                let to_ix = if drag.col_ix < gap { gap - 1 } else { gap };
-                table.move_column(drag.col_ix, to_ix, window, cx);
             }))
             .when(has_row_header, |this| {
                 this.child(self.render_row_header_cell(0, true, cx))
@@ -3443,6 +3502,10 @@ where
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.measure(window, cx);
+        // This frame paints the header, which gives each column its bounds.
+        if let Some(drag) = &mut self.col_drag {
+            drag.settled = true;
+        }
 
         let columns_count = self.delegate.columns_count(cx);
         let scrollable_cols = self.scrollable_cols();
@@ -5703,5 +5766,311 @@ mod neath_tests {
         // can otherwise never be deselected by clicking empty space.
         cx.simulate_click(empty_area_point(), Modifiers::default());
         assert_eq!(table.read_with(cx, |s, _| s.selected_row()), None);
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod column_drag_tests {
+    use super::*;
+    use gpui::{
+        App, Background, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
+    };
+
+    struct Columns {
+        /// Key, width, pinned to the left.
+        columns: Vec<(&'static str, f32, bool)>,
+        moves: Vec<(usize, usize)>,
+    }
+
+    impl TableDelegate for Columns {
+        fn columns_count(&self, _: &App) -> usize {
+            self.columns.len()
+        }
+        fn rows_count(&self, _: &App) -> usize {
+            3
+        }
+        fn column(&self, col: usize, _: &App) -> Column {
+            let (key, width, pinned) = self.columns[col];
+            let column = Column::new(key, key).width(px(width));
+            if pinned { column.fixed_left() } else { column }
+        }
+        fn move_column(
+            &mut self,
+            from: usize,
+            to: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) {
+            let column = self.columns.remove(from);
+            self.columns.insert(to, column);
+            self.moves.push((from, to));
+        }
+        fn render_td(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct Host(Entity<TableState<Columns>>);
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(560.))
+                .h(px(180.))
+                .child(DataTable::new(&self.0).bordered(false))
+        }
+    }
+
+    fn table<'a>(
+        columns: &[(&'static str, f32, bool)],
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<TableState<Columns>>, &'a mut VisualTestContext) {
+        cx.update(crate::init);
+        let columns = columns.to_vec();
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            Host(cx.new(|cx| {
+                let delegate = Columns {
+                    columns,
+                    moves: Vec::new(),
+                };
+                TableState::new(delegate, window, cx)
+            }))
+        });
+        let table = host.read_with(cx, |host, _| host.0.clone());
+        (table, cx)
+    }
+
+    /// The header cell painted at `ix`.
+    fn header(ix: usize, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            gpui_base::test_support::find(window, &[], &("col-header", ix).into())
+                .unwrap()
+                .bounds()
+        })
+    }
+
+    /// The names the header shows, left to right.
+    fn shown(cx: &mut VisualTestContext) -> Vec<String> {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let mut cells: Vec<_> = (0usize..)
+                .map_while(|ix| {
+                    gpui_base::test_support::find(window, &[], &("col-header", ix).into())
+                })
+                .map(|cell| (cell.bounds().left(), cell.label().unwrap().to_string()))
+                .collect();
+            cells.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            cells.into_iter().map(|(_, name)| name).collect()
+        })
+    }
+
+    /// Press the header at `ix` and move far enough to start dragging it.
+    fn hold(ix: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+        let start = header(ix, cx).center();
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        drag_to(start + point(px(4.), px(0.)), cx);
+        start
+    }
+
+    fn drag_to(position: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
+    }
+
+    const THREE: [(&str, f32, bool); 3] =
+        [("a", 100., false), ("b", 100., false), ("c", 100., false)];
+
+    #[gpui::test]
+    fn a_held_column_moves_when_the_pointer_passes_a_neighbours_middle(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let middle_of_b = header(1, cx).center();
+        hold(0, cx);
+
+        drag_to(middle_of_b - point(px(2.), px(0.)), cx);
+        assert_eq!(shown(cx), ["a", "b", "c"], "short of the middle");
+
+        drag_to(middle_of_b + point(px(2.), px(0.)), cx);
+        assert_eq!(shown(cx), ["b", "a", "c"], "past the middle, still held");
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let line = Background::from(cx.theme().drag_border);
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .all(|quad| quad.background != line),
+                "no insert line is drawn while a column is held"
+            );
+        });
+
+        cx.simulate_mouse_up(
+            middle_of_b + point(px(2.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert_eq!(shown(cx), ["b", "a", "c"], "let go over the header");
+        table.read_with(cx, |table, _| {
+            assert_eq!(table.delegate.moves, [(0, 1)], "letting go moves nothing");
+        });
+    }
+
+    #[gpui::test]
+    fn a_held_column_waits_for_the_new_places_before_it_moves_again(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let middle_of_b = header(1, cx).center().x;
+        hold(0, cx);
+
+        // Two pointer moves before the header is laid out again: the second
+        // would read where the columns stood before the first.
+        cx.update(|window, cx| {
+            table.update(cx, |table, cx| {
+                table.drag_column_to(Some(middle_of_b + px(1.)), window, cx);
+                table.drag_column_to(Some(middle_of_b - px(30.)), window, cx);
+            });
+        });
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+
+        // The same place once the columns are where they are shown: the
+        // pointer is over the held column itself.
+        cx.update(|window, cx| {
+            table.update(cx, |table, cx| {
+                table.drag_column_to(Some(middle_of_b - px(30.)), window, cx);
+            });
+        });
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+    }
+
+    #[gpui::test]
+    fn a_wide_column_past_a_narrow_one_does_not_flip_back(cx: &mut TestAppContext) {
+        let (_, cx) = table(
+            &[("a", 300., false), ("b", 50., false), ("c", 100., false)],
+            cx,
+        );
+        let middle_of_b = header(1, cx).center();
+        hold(0, cx);
+
+        drag_to(middle_of_b + point(px(1.), px(0.)), cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+        for nudge in [-1., 1., -20., 0.] {
+            drag_to(middle_of_b + point(px(nudge), px(0.)), cx);
+            assert_eq!(shown(cx), ["b", "a", "c"], "nudged by {nudge}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_held_column_goes_back_when_the_pointer_leaves_the_header(cx: &mut TestAppContext) {
+        let (_, cx) = table(&THREE, cx);
+        let b = header(1, cx);
+        let past_b = b.center() + point(px(2.), px(0.));
+        let below = point(past_b.x, b.bottom() + px(40.));
+        hold(0, cx);
+
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+        drag_to(below, cx);
+        assert_eq!(
+            shown(cx),
+            ["a", "b", "c"],
+            "the pointer is under the header"
+        );
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"], "back over the header");
+
+        drag_to(below, cx);
+        cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::default());
+        assert_eq!(shown(cx), ["a", "b", "c"], "let go under the header");
+    }
+
+    #[gpui::test]
+    fn a_held_column_goes_back_when_the_drag_is_cancelled(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let past_b = header(1, cx).center() + point(px(2.), px(0.));
+        hold(0, cx);
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+
+        // What Escape does in an app that cancels drags with it.
+        cx.update(|window, cx| cx.stop_active_drag(window));
+        assert_eq!(shown(cx), ["a", "b", "c"]);
+        table.read_with(cx, |table, _| {
+            assert_eq!(table.delegate.moves, [(0, 1), (1, 0)]);
+        });
+
+        // The next pointer move belongs to no drag.
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["a", "b", "c"]);
+    }
+
+    #[gpui::test]
+    fn a_held_column_stays_held_when_the_same_columns_are_built_again(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let past_b = header(1, cx).center() + point(px(2.), px(0.));
+        hold(0, cx);
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+
+        // Rows that arrive during the drag refresh the table.
+        cx.update(|_, cx| table.update(cx, |table, cx| table.refresh(cx)));
+        let past_c = header(2, cx).center() + point(px(2.), px(0.));
+        drag_to(past_c, cx);
+        assert_eq!(shown(cx), ["b", "c", "a"]);
+    }
+
+    #[gpui::test]
+    fn a_held_column_is_let_go_where_it_is_when_the_columns_change(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let b = header(1, cx);
+        let past_b = b.center() + point(px(2.), px(0.));
+        hold(0, cx);
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+
+        cx.update(|_, cx| {
+            table.update(cx, |table, cx| {
+                table.delegate_mut().columns.pop();
+                table.refresh(cx);
+                cx.notify();
+            })
+        });
+        drag_to(point(past_b.x, b.bottom() + px(40.)), cx);
+        assert_eq!(
+            shown(cx),
+            ["b", "a"],
+            "nothing goes back to a place that is gone"
+        );
+        table.read_with(cx, |table, _| {
+            assert_eq!(table.delegate.moves, [(0, 1)]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_pinned_column_moves_only_among_the_pinned_ones(cx: &mut TestAppContext) {
+        let (_, cx) = table(
+            &[
+                ("p", 100., true),
+                ("q", 100., true),
+                ("a", 100., false),
+                ("b", 100., false),
+            ],
+            cx,
+        );
+        let middle_of_p = header(0, cx).center();
+        let past_a = header(2, cx).center() + point(px(10.), px(0.));
+        hold(1, cx);
+
+        drag_to(past_a, cx);
+        assert_eq!(
+            shown(cx),
+            ["p", "q", "a", "b"],
+            "over the columns that scroll"
+        );
+        drag_to(middle_of_p - point(px(2.), px(0.)), cx);
+        assert_eq!(shown(cx), ["q", "p", "a", "b"]);
     }
 }
