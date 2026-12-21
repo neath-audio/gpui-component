@@ -404,6 +404,21 @@ where
         }
     }
 
+    /// Like `on_action_select_next`, but below the last row is nothing
+    /// instead of the first row. With no cursor row it is the first row.
+    pub(crate) fn select_next_or_none(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.rows_cache.next(self.selected_index);
+        let wrapped = self.selected_index.is_some_and(|selected| {
+            self.rows_cache.position_of(&next) <= self.rows_cache.position_of(&selected)
+        });
+        if wrapped || self.rows_cache.items_count() == 0 {
+            self._set_selected_index(None, window, cx);
+            cx.notify();
+        } else {
+            self.select_item(next, window, cx);
+        }
+    }
+
     fn start_search(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
         self.search(query, true, window, cx);
     }

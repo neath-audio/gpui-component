@@ -6,7 +6,7 @@ use crate::{
 };
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, Modifiers, ParentElement as _, Render, RenderOnce,
+    IntoElement, Modifiers, ParentElement as _, Pixels, Render, RenderOnce,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestAppContext,
     VisualTestContext, Window, div, prelude::FluentBuilder as _, px, size,
 };
@@ -109,6 +109,8 @@ struct Host {
     log: Rc<RefCell<Vec<String>>>,
     opens: usize,
     header: bool,
+    /// A second footer command, "Save", under "Clear".
+    save: bool,
     field: FocusHandle,
     _events: Subscription,
 }
@@ -116,7 +118,12 @@ struct Host {
 impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let log = self.log.clone();
+        let save_log = self.log.clone();
         let state = self.state.clone();
+        let save = self.save.then(|| {
+            PickerFooterItem::new("save", "Save")
+                .on_click(move |_, _| save_log.borrow_mut().push("save".into()))
+        });
         div()
             .size_full()
             .child(
@@ -136,13 +143,17 @@ impl Render for Host {
                                     .child("Header"),
                             )
                         })
-                        .footer([PickerFooterItem::new("clear", "Clear").on_click(
-                            move |_, cx| {
-                                // Records whether the picker had already closed.
-                                let open = state.read(cx).is_open();
-                                log.borrow_mut().push(format!("clear (open: {open})"));
-                            },
-                        )]),
+                        .footer(
+                            [
+                                PickerFooterItem::new("clear", "Clear").on_click(move |_, cx| {
+                                    // Records whether the picker had already closed.
+                                    let open = state.read(cx).is_open();
+                                    log.borrow_mut().push(format!("clear (open: {open})"));
+                                }),
+                            ]
+                            .into_iter()
+                            .chain(save),
+                        ),
                 ),
             )
             .child(
@@ -183,6 +194,7 @@ fn setup<'a>(
             log,
             opens: 0,
             header: false,
+            save: false,
             field: cx.focus_handle(),
             _events: events,
         }
@@ -393,6 +405,159 @@ fn a_footer_item_closes_the_picker_then_runs(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_cursor_runs_on_from_the_last_row_into_the_footer(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, ITEMS.into(), false);
+    click(cx, "trigger");
+
+    // Three rows, then the command.
+    cx.simulate_keystrokes("down down down down");
+    draw(cx);
+    assert_eq!(cursor(&view, cx), None);
+    assert!(is_open(&view, cx));
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+
+    // Enter ran it as a click does: once, after the picker had closed, and
+    // no row was confirmed.
+    assert_eq!(log(&view, cx), ["clear (open: false)"]);
+    assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn the_cursor_goes_round_through_rows_and_commands(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, ITEMS.into(), false);
+    show_save(&view, cx);
+    click(cx, "trigger");
+
+    // Down: three rows, Clear, Save, and the first row again.
+    cx.simulate_keystrokes("down down down down down down");
+    draw(cx);
+    assert_eq!(cursor(&view, cx), Some(IndexPath::new(0)));
+
+    // Up from the first row is the last command, and up again the one
+    // above it.
+    cx.simulate_keystrokes("up up");
+    draw(cx);
+    assert_eq!(cursor(&view, cx), None);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(log(&view, cx), ["clear (open: false)"]);
+
+    // Up from the first command is the last row.
+    click(cx, "trigger");
+    cx.simulate_keystrokes("up up up");
+    draw(cx);
+    assert_eq!(cursor(&view, cx), Some(IndexPath::new(2)));
+    cx.simulate_keystrokes("enter");
+    assert_eq!(log(&view, cx), ["clear (open: false)", "confirm Gamma"]);
+}
+
+#[gpui::test]
+fn a_fresh_pickers_first_up_is_the_last_command(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, ITEMS.into(), false);
+    show_save(&view, cx);
+    click(cx, "trigger");
+
+    cx.simulate_keystrokes("up enter");
+    draw(cx);
+
+    assert_eq!(log(&view, cx), ["save"]);
+    assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn a_picker_with_no_rows_still_reaches_its_commands(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, Vec::new(), false);
+    show_save(&view, cx);
+    click(cx, "trigger");
+
+    cx.simulate_keystrokes("down down down down enter");
+    draw(cx);
+
+    // Clear, Save, Clear, Save.
+    assert_eq!(log(&view, cx), ["save"]);
+}
+
+#[gpui::test]
+fn a_typed_query_takes_the_cursor_back_to_the_first_match(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, ITEMS.into(), true);
+    click(cx, "trigger");
+    cx.simulate_keystrokes("up");
+    draw(cx);
+
+    cx.simulate_input("be");
+    draw(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+
+    // The fixture's search keeps every row, so the first match is Alpha:
+    // Enter confirms that row and the command does not run.
+    assert_eq!(
+        log(&view, cx).last().map(String::as_str),
+        Some("confirm Alpha")
+    );
+}
+
+#[gpui::test]
+fn the_next_open_starts_with_no_command_under_the_cursor(cx: &mut TestAppContext) {
+    let (view, cx) = setup(cx, ITEMS.into(), false);
+    click(cx, "trigger");
+    cx.simulate_keystrokes("up");
+    draw(cx);
+    click(cx, "trigger");
+    click(cx, "trigger");
+
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+
+    assert!(log(&view, cx).is_empty());
+    assert!(is_open(&view, cx));
+}
+
+#[gpui::test]
+fn a_footer_command_is_a_named_button_selected_under_the_cursor(cx: &mut TestAppContext) {
+    let (_view, cx) = setup(cx, ITEMS.into(), false);
+    cx.simulate_accessibility_activation();
+    click(cx, "trigger");
+    assert_eq!(footer_buttons(cx), [("Clear".to_string(), false)]);
+
+    cx.simulate_keystrokes("up");
+    draw(cx);
+
+    assert_eq!(footer_buttons(cx), [("Clear".to_string(), true)]);
+}
+
+/// The buttons named "Clear" or "Save" in the accessibility tree, each with
+/// whether it is selected.
+fn footer_buttons(cx: &mut VisualTestContext) -> Vec<(String, bool)> {
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("the accessibility tree is captured");
+    let tree: serde_json::Value = serde_json::from_str(&tree).expect("tree json parses");
+    tree["nodes"]
+        .as_object()
+        .expect("nodes")
+        .values()
+        .filter(|node| node["aria"]["role"] == "Button")
+        .filter_map(|node| {
+            let label = node["aria"]["label"].as_str()?;
+            matches!(label, "Clear" | "Save")
+                .then(|| (label.to_string(), node["aria"]["selected"] == true))
+        })
+        .collect()
+}
+
+fn show_save(view: &Entity<Host>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        view.update(cx, |host, cx| {
+            host.save = true;
+            cx.notify();
+        })
+    });
+    draw(cx);
+}
+
+#[gpui::test]
 fn close_emptied_focuses_the_named_target(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, ITEMS.into(), false);
     let state = state(&view, cx);
@@ -477,6 +642,31 @@ fn a_searchable_frame_is_flush_on_top_under_its_query(cx: &mut TestAppContext) {
     let header = cx.debug_bounds("header").expect("header is drawn");
 
     assert_eq!(with_header - without_header, header.size.height);
+}
+
+/// The query band ends in a hairline, so a searchable picker's rows start 4px
+/// under it. Without a query the rows start at the list's own top edge, under
+/// the frame's 4px.
+#[gpui::test]
+fn a_searchable_pickers_rows_start_4px_under_the_query_band(cx: &mut TestAppContext) {
+    assert_eq!(first_row_inset(cx, true), px(4.));
+    assert_eq!(first_row_inset(cx, false), px(0.));
+}
+
+/// How far the first row stands below the top of the rows' scroll area, which
+/// starts right under the query band when there is one.
+fn first_row_inset(cx: &mut TestAppContext, searchable: bool) -> Pixels {
+    let executor = cx.executor();
+    let (view, cx) = setup(cx, ITEMS.into(), searchable);
+    click(cx, "trigger");
+    executor.advance_clock(SETTLE);
+    draw(cx);
+    let rows = cx.update(|_, cx| {
+        let list = view.read(cx).state.read(cx).list().read(cx);
+        list.scroll_handle().base_handle().bounds()
+    });
+    let row = cx.debug_bounds("row-0").expect("row-0 is drawn");
+    row.top() - rows.top()
 }
 
 fn show_header(view: &Entity<Host>, cx: &mut VisualTestContext) {

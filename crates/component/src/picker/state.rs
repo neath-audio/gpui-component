@@ -1,6 +1,9 @@
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Window};
 
-use crate::list::{ListDelegate, ListState};
+use crate::{
+    actions::SelectUp,
+    list::{ListDelegate, ListState},
+};
 
 /// Events a [`PickerState`] emits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +20,11 @@ pub enum PickerEvent {
 /// Every open clears the List's query (when searchable) and its keyboard
 /// cursor, then emits [`PickerEvent::Open`].
 ///
+/// The keyboard cursor runs on from the rows into the footer's commands: ↓
+/// on the last row is the first command, ↓ on the last command the first row
+/// again, and ↑ the other way. The cursor is on a row or on a command, never
+/// both.
+///
 /// A host rendered inside a cached view must observe the `PickerState` (or
 /// forward its notifications), because a close made from code changes only the
 /// state entity.
@@ -24,15 +32,27 @@ pub struct PickerState<D: ListDelegate> {
     list: Entity<ListState<D>>,
     searchable: bool,
     open: bool,
+    /// The footer command under the keyboard cursor.
+    footer_cursor: Option<usize>,
 }
 
 impl<D: ListDelegate> PickerState<D> {
     pub fn new(delegate: D, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
+        // A row that takes the cursor (a typed query, a press) takes it from
+        // the footer.
+        cx.observe(&list, |this: &mut Self, list, cx| {
+            if this.footer_cursor.is_some() && list.read(cx).selected_index().is_some() {
+                this.footer_cursor = None;
+                cx.notify();
+            }
+        })
+        .detach();
         Self {
             list,
             searchable: false,
             open: false,
+            footer_cursor: None,
         }
     }
 
@@ -56,6 +76,54 @@ impl<D: ListDelegate> PickerState<D> {
 
     pub(super) fn is_searchable(&self) -> bool {
         self.searchable
+    }
+
+    /// The footer command under the keyboard cursor, if the cursor is in the
+    /// footer.
+    pub(super) fn footer_cursor(&self, cx: &App) -> Option<usize> {
+        self.footer_cursor
+            .filter(|_| self.list.read(cx).selected_index().is_none())
+    }
+
+    /// ↓ (`down`) or ↑ in a picker whose footer has `commands` commands. The
+    /// cursor goes through the rows, then the commands, and round again.
+    pub(super) fn move_cursor(
+        &mut self,
+        down: bool,
+        commands: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if commands == 0 {
+            return;
+        }
+        let on_command = self.footer_cursor(cx).filter(|ix| *ix < commands);
+        let on_row = self.list.read(cx).selected_index().is_some();
+        // Within the footer.
+        let within = match (on_command, down) {
+            (Some(ix), true) if ix + 1 < commands => Some(ix + 1),
+            (Some(ix), false) if ix > 0 => Some(ix - 1),
+            _ => None,
+        };
+        if within.is_none() {
+            self.list.update(cx, |list, cx| match (down, on_row) {
+                // Below the last row is the footer; below the last command,
+                // the first row (the list has no cursor row then).
+                (true, _) => list.select_next_or_none(window, cx),
+                // Above the first row is the footer.
+                (false, true) => list.select_prev_or_none(window, cx),
+                // Above the first command is the last row; a fresh picker's
+                // first ↑ is the last command.
+                (false, false) if on_command.is_some() => {
+                    list.on_action_select_prev(&SelectUp, window, cx)
+                }
+                (false, false) => {}
+            });
+        }
+        let left_the_rows = self.list.read(cx).selected_index().is_none();
+        self.footer_cursor =
+            within.or_else(|| left_the_rows.then_some(if down { 0 } else { commands - 1 }));
+        cx.notify();
     }
 
     /// Opens from code, with the same reset and [`PickerEvent::Open`] as a
@@ -116,6 +184,7 @@ impl<D: ListDelegate> PickerState<D> {
             return false;
         }
         self.open = open;
+        self.footer_cursor = None;
         cx.notify();
         true
     }

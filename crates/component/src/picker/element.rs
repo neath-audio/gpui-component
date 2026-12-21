@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, ElementId, Entity, Focusable as _, IntoElement, ParentElement as _,
-    Pixels, Rems, RenderOnce, SharedString, StyleRefinement, Styled, Window,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnyElement, App, ElementId, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Rems, RenderOnce, SharedString, StyleRefinement,
+    Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::{PickerFooterItem, PickerState};
 use crate::{
     Selectable, StyledExt as _,
+    actions::{Confirm, SelectDown, SelectUp},
     list::{List, ListDelegate},
     popover::Popover,
     separator::Separator,
@@ -22,8 +23,9 @@ type ApplyTrigger = Box<dyn FnOnce(Popover) -> Popover>;
 ///
 /// The surface has no side padding (the List carries `px_1`, footer items
 /// `mx_1`), 4px at the bottom, and 4px at the top unless the picker is
-/// searchable or has a header, whose own band owns the top edge. Style
-/// methods (`w`, `max_w`) refine that surface.
+/// searchable or has a header, whose own band owns the top edge. A searchable
+/// picker's rows start 4px under the query band. Style methods (`w`, `max_w`)
+/// refine that surface.
 #[derive(IntoElement)]
 pub struct Picker<D: ListDelegate> {
     id: ElementId,
@@ -103,7 +105,9 @@ impl<D: ListDelegate> Picker<D> {
     }
 
     /// Commands below the list, after one separator. A footer item's click
-    /// closes the picker before running its action.
+    /// closes the picker before running its action. The keyboard cursor runs
+    /// on from the rows into them, and Enter runs the one under it the same
+    /// way.
     pub fn footer(mut self, items: impl IntoIterator<Item = PickerFooterItem>) -> Self {
         self.footer.extend(items);
         self
@@ -120,12 +124,20 @@ impl<D: ListDelegate> RenderOnce for Picker<D> {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = self.state.read(cx);
         let open = state.is_open();
-        let flush_top = state.is_searchable() || self.header.is_some();
+        let searchable = state.is_searchable();
+        let flush_top = searchable || self.header.is_some();
         let focus_handle = state.focus_handle(cx);
         let list = state.list().clone();
+        let footer_cursor = state.footer_cursor(cx);
+        let commands = self.footer.len();
+        let actions: Vec<_> = self.footer.iter().map(PickerFooterItem::action).collect();
 
         let on_open_change = self.state.downgrade();
         let on_footer_click = self.state.downgrade();
+        // A footer command closes the picker before it runs.
+        let close: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+            _ = on_footer_click.update(cx, |state, cx| state.close(cx));
+        });
 
         let popover = Popover::new(self.id)
             .anchor(self.anchor)
@@ -150,27 +162,64 @@ impl<D: ListDelegate> RenderOnce for Picker<D> {
         popover
             .children(self.header)
             .when(self.list_visible, |this| {
+                let list = List::new(&list)
+                    .max_h(self.list_max_h)
+                    .px_1()
+                    // The query band's hairline would touch the first row.
+                    .when(searchable, |list| list.pt_1())
+                    .when_some(self.search_placeholder, |list, placeholder| {
+                        list.search_placeholder(placeholder)
+                    })
+                    .when_some(self.search_text_size, |list, size| {
+                        list.search_text_size(size)
+                    });
+                if commands == 0 {
+                    return this.child(list);
+                }
+                // The keys are the List's own, seen here first: the cursor
+                // runs on from the rows into the footer's commands, and
+                // Enter runs the command under it as a click does.
+                let down = self.state.downgrade();
+                let up = self.state.downgrade();
+                let confirm = self.state.downgrade();
+                let close = close.clone();
                 this.child(
-                    List::new(&list)
-                        .max_h(self.list_max_h)
-                        .px_1()
-                        .when_some(self.search_placeholder, |list, placeholder| {
-                            list.search_placeholder(placeholder)
+                    div()
+                        .key_context("PickerRows")
+                        .capture_action(move |_: &SelectDown, window, cx| {
+                            cx.stop_propagation();
+                            _ = down.update(cx, |state, cx| {
+                                state.move_cursor(true, commands, window, cx)
+                            });
                         })
-                        .when_some(self.search_text_size, |list, size| {
-                            list.search_text_size(size)
-                        }),
+                        .capture_action(move |_: &SelectUp, window, cx| {
+                            cx.stop_propagation();
+                            _ = up.update(cx, |state, cx| {
+                                state.move_cursor(false, commands, window, cx)
+                            });
+                        })
+                        .capture_action(move |_: &Confirm, window, cx| {
+                            let on_command = confirm
+                                .upgrade()
+                                .and_then(|state| state.read(cx).footer_cursor(cx));
+                            let Some(ix) = on_command else {
+                                return;
+                            };
+                            cx.stop_propagation();
+                            close(window, cx);
+                            if let Some(action) = actions.get(ix).cloned().flatten() {
+                                action(window, cx);
+                            }
+                        })
+                        .child(list),
                 )
             })
-            .when(!self.footer.is_empty(), |this| {
-                // A footer command closes the picker before it runs.
-                let close: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
-                    _ = on_footer_click.update(cx, |state, cx| state.close(cx));
-                });
+            .when(commands > 0, |this| {
                 this.child(Separator::horizontal().my_1()).children(
-                    self.footer
-                        .into_iter()
-                        .map(|item| item.before_click(close.clone())),
+                    self.footer.into_iter().enumerate().map(|(ix, item)| {
+                        item.cursor(footer_cursor == Some(ix))
+                            .before_click(close.clone())
+                    }),
                 )
             })
     }
