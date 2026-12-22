@@ -2376,12 +2376,7 @@ impl Interactivity {
                 if let Some(element_state) = element_state.as_ref()
                     && cx.has_active_drag()
                 {
-                    if let Some(pending_mouse_down) = element_state.pending_mouse_down.as_ref() {
-                        *pending_mouse_down.borrow_mut() = None;
-                    }
-                    if let Some(clicked_state) = element_state.clicked_state.as_ref() {
-                        *clicked_state.borrow_mut() = ElementClickedState::default();
-                    }
+                    element_state.cancel_mouse_press();
                 }
 
                 // Ensure we store a focus handle in our element state if we're focusable.
@@ -3090,8 +3085,9 @@ impl Interactivity {
         if !drop_listeners.is_empty() {
             let hitbox = hitbox.clone();
             window.on_mouse_event({
-                move |_: &MouseUpEvent, phase, window, cx| {
+                move |event: &MouseUpEvent, phase, window, cx| {
                     if let Some(drag) = &cx.active_drag
+                        && (!cfg!(windows) || event.button == MouseButton::Left)
                         && phase == DispatchPhase::Bubble
                         && hitbox.is_hovered(window)
                     {
@@ -3109,6 +3105,8 @@ impl Interactivity {
                                 }
 
                                 if can_drop {
+                                    #[cfg(windows)]
+                                    window.platform_window.accept_file_drop();
                                     listener(drag.value.as_ref(), window, cx);
                                     window.refresh();
                                     cx.stop_propagation();
@@ -3888,6 +3886,17 @@ pub struct InteractiveElementState {
     /// or visible tooltip is still hovered after the element has moved.
     tooltip_source_bounds: Option<Rc<Cell<Bounds<Pixels>>>>,
     long_press_tooltip_active: Option<Rc<Cell<bool>>>,
+}
+
+impl InteractiveElementState {
+    pub(crate) fn cancel_mouse_press(&self) {
+        if let Some(pending) = &self.pending_mouse_down {
+            pending.borrow_mut().take();
+        }
+        if let Some(clicked) = &self.clicked_state {
+            *clicked.borrow_mut() = ElementClickedState::default();
+        }
+    }
 }
 
 /// Whether or not the element or a group that contains it is clicked by the mouse.

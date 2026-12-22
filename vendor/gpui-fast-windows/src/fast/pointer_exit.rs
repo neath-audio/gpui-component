@@ -20,14 +20,16 @@
 //! one of the window's popups and off it again, would otherwise be an exit too, besides the
 //! popup's own.
 
-use gpui::{MouseButton, NavigationDirection};
+use std::{cell::Cell, rc::Rc};
+
+use gpui::{FileDropEvent, MouseButton, NavigationDirection, PlatformInput};
 use gpui_util::ResultExt;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, POINT, WPARAM},
     UI::{
         Controls::{HOVER_DEFAULT, WM_MOUSELEAVE},
         Input::KeyboardAndMouse::{
-            GetKeyState, ReleaseCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+            GetCapture, GetKeyState, ReleaseCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
             TRACKMOUSEEVENT_FLAGS, TrackMouseEvent, VIRTUAL_KEY, VK_LBUTTON, VK_MBUTTON,
             VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
         },
@@ -166,15 +168,150 @@ pub(crate) fn track(hwnd: HWND, flags: TRACKMOUSEEVENT_FLAGS) {
     .log_err();
 }
 
-/// Forwarded to by upstream's `handle_mouse_up_msg` in place of its `ReleaseCapture`: the
-/// capture `handle_mouse_down_msg` took goes with the last button's release.
-pub(crate) fn release_capture() {
-    if pressed_button().is_none() {
-        unsafe { ReleaseCapture() }.log_err();
+/// Windows can take a press away from its window without sending the
+/// button-up. Remember which presses belonged to this window, including
+/// those whose eventual release must no longer count as a click.
+#[derive(Default)]
+pub(crate) struct MouseCapture {
+    held: Cell<u8>,
+    cancelled: Cell<u8>,
+    in_ole: Cell<bool>,
+    pending: Cell<Option<Cancellation>>,
+}
+
+#[derive(Clone, Copy)]
+enum Cancellation {
+    Internal,
+    QueuedPromotion,
+}
+
+fn button_bit(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 4,
+        MouseButton::Navigate(NavigationDirection::Back) => 8,
+        MouseButton::Navigate(NavigationDirection::Forward) => 16,
     }
 }
 
-/// Sends `MouseExited` at the position `note_left_client_area` recorded.
+impl MouseCapture {
+    pub(crate) fn new_press(&self, button: MouseButton) {
+        self.cancelled
+            .update(|buttons| buttons & !button_bit(button));
+    }
+
+    pub(crate) fn press(&self, button: MouseButton) {
+        self.new_press(button);
+        self.held.update(|buttons| buttons | button_bit(button));
+    }
+
+    pub(crate) fn cancelled(&self, button: MouseButton) -> bool {
+        self.cancelled.get() & button_bit(button) != 0
+    }
+
+    pub(crate) fn release(&self, button: MouseButton) -> bool {
+        self.held.update(|buttons| buttons & !button_bit(button));
+        let deliver = !self.cancelled(button);
+        self.cancelled
+            .update(|buttons| buttons & !button_bit(button));
+        deliver
+    }
+
+    /// Both DoDragDrop and SHDoDragDrop take the capture and consume the
+    /// release. Their existing Ended callback owns completion in that case.
+    pub(crate) fn during_ole<T>(&self, run: impl FnOnce() -> T) -> T {
+        let previous = self.in_ole.replace(true);
+        let result = run();
+        self.in_ole.set(previous);
+        result
+    }
+
+    fn lost(&self, cancel_queued_promotion: impl FnOnce() -> bool) -> bool {
+        let held = self.held.take();
+        if held == 0 {
+            return false;
+        }
+        self.cancelled.update(|buttons| buttons | held);
+        if self.in_ole.get() {
+            return false;
+        }
+        self.pending.set(Some(if cancel_queued_promotion() {
+            Cancellation::QueuedPromotion
+        } else {
+            Cancellation::Internal
+        }));
+        true
+    }
+
+    fn take_cancellation(&self) -> Option<FileDropEvent> {
+        self.pending.take().map(|cancel| match cancel {
+            Cancellation::Internal => FileDropEvent::Exited,
+            Cancellation::QueuedPromotion => FileDropEvent::Ended,
+        })
+    }
+}
+
+/// ReleaseCapture sends WM_CAPTURECHANGED synchronously. Retire the
+/// button first, keeping capture while another button remains down.
+pub(crate) fn release_capture(
+    window: &WindowsWindowInner,
+    hwnd: HWND,
+    button: MouseButton,
+) -> bool {
+    let capture = &window.state.mouse_capture;
+    // A cancelled button may be the final one up after a different
+    // press retook this HWND's capture. Still release it in that case.
+    let deliver = capture.release(button);
+    if pressed_button().is_none() && unsafe { GetCapture() } == hwnd {
+        unsafe { ReleaseCapture() }.log_err();
+    }
+    deliver
+}
+
+/// A nested message loop can take capture during input or a draw. The
+/// foreground executor waits for the app borrow to end. A new pointer
+/// event can get there first and must flush the same cancellation once.
+pub(crate) fn capture_lost(window: &Rc<WindowsWindowInner>) {
+    if !window
+        .state
+        .mouse_capture
+        .lost(|| window.state.pending_external_drag.take().is_some())
+    {
+        return;
+    }
+    window.state.click_state.current_count.set(0);
+    if !flush_cancellation(window) {
+        let weak = Rc::downgrade(window);
+        window
+            .executor
+            .spawn(async move {
+                if let Some(window) = weak.upgrade() {
+                    flush_cancellation(&window);
+                }
+            })
+            .detach();
+    }
+}
+
+pub(crate) fn flush_cancellation(window: &WindowsWindowInner) -> bool {
+    let capture = &window.state.mouse_capture;
+    if capture.pending.get().is_none() {
+        return true;
+    }
+    if gpui::app_is_borrowed() {
+        return false;
+    }
+    let Some(mut input) = window.state.callbacks.input.take() else {
+        return false;
+    };
+    if let Some(event) = capture.take_cancellation() {
+        input(PlatformInput::FileDrop(event));
+    }
+    window.state.callbacks.input.set(Some(input));
+    true
+}
+
 /// The button held as of the message being handled, the first of left, right, middle, back
 /// and forward.
 fn pressed_button() -> Option<MouseButton> {
@@ -201,7 +338,8 @@ fn first_pressed(pressed: impl Fn(VIRTUAL_KEY) -> bool) -> Option<MouseButton> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Area, Leave, classify, first_pressed};
+    use super::{Area, Leave, MouseCapture, classify, first_pressed};
+    use gpui::FileDropEvent;
     use gpui::MouseButton;
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_RBUTTON};
 
@@ -234,6 +372,69 @@ mod tests {
             classify(true, Area::Client, Some(Area::Client)),
             Leave::Ignore
         );
+    }
+
+    #[test]
+    fn normal_release_disarms_the_synchronous_capture_change() {
+        let capture = MouseCapture::default();
+        capture.press(MouseButton::Left);
+        capture.press(MouseButton::Right);
+        assert!(capture.release(MouseButton::Right));
+        assert!(capture.release(MouseButton::Left));
+        assert!(!capture.lost(|| false));
+        assert!(capture.take_cancellation().is_none());
+    }
+
+    #[test]
+    fn a_stolen_capture_cancels_once_and_rejects_only_stale_input() {
+        let capture = MouseCapture::default();
+        capture.press(MouseButton::Left);
+        capture.press(MouseButton::Right);
+        assert!(capture.release(MouseButton::Right));
+        assert!(capture.lost(|| false));
+        // WM_CANCELMODE can also produce WM_CAPTURECHANGED.
+        assert!(!capture.lost(|| false));
+        assert!(capture.cancelled(MouseButton::Left));
+        assert!(!capture.cancelled(MouseButton::Right));
+        assert!(!capture.release(MouseButton::Left));
+        assert!(matches!(
+            capture.take_cancellation(),
+            Some(FileDropEvent::Exited)
+        ));
+        capture.press(MouseButton::Left);
+        assert!(
+            capture.take_cancellation().is_none(),
+            "a late task has nothing to cancel"
+        );
+        assert!(capture.release(MouseButton::Left));
+    }
+
+    #[test]
+    fn retaking_capture_does_not_turn_the_previous_press_into_a_click() {
+        let capture = MouseCapture::default();
+        capture.press(MouseButton::Left);
+        assert!(capture.lost(|| false));
+        capture.take_cancellation();
+        capture.press(MouseButton::Right);
+        assert!(capture.release(MouseButton::Right));
+        assert!(!capture.release(MouseButton::Left));
+        assert!(!capture.lost(|| false));
+    }
+
+    #[test]
+    fn ole_owns_the_release_only_during_its_modal_loop() {
+        let capture = MouseCapture::default();
+        capture.press(MouseButton::Left);
+        capture.during_ole(|| assert!(!capture.lost(|| false)));
+        assert!(capture.take_cancellation().is_none());
+        // The loop consumed the release. A new gesture is independent.
+        capture.press(MouseButton::Left);
+        assert!(!capture.cancelled(MouseButton::Left));
+        assert!(capture.lost(|| true));
+        assert!(matches!(
+            capture.take_cancellation(),
+            Some(FileDropEvent::Ended)
+        ));
     }
 
     #[test]

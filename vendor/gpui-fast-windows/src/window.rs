@@ -84,6 +84,10 @@ pub(crate) struct WindowsWindowState {
     pub(crate) force_render_pending: Cell<bool>,
 
     pub(crate) click_state: ClickState,
+    pub(crate) mouse_capture: crate::fast::pointer_exit::MouseCapture,
+    ole_modifiers: Cell<Option<Modifiers>>,
+    ole_files: Cell<bool>,
+    ole_accepted: Cell<bool>,
     pub(crate) current_cursor: Cell<Option<HCURSOR>>,
     /// Shared with [`WindowsPlatformState::cursor_visible`].
     pub(crate) cursor_visible: Arc<AtomicBool>,
@@ -202,6 +206,10 @@ impl WindowsWindowState {
             renderer: RefCell::new(renderer),
             force_render_pending: Cell::new(false),
             click_state,
+            mouse_capture: Default::default(),
+            ole_modifiers: Cell::new(None),
+            ole_files: Cell::new(false),
+            ole_accepted: Cell::new(false),
             current_cursor: Cell::new(current_cursor),
             cursor_visible,
             nc_button_pressed: Cell::new(nc_button_pressed),
@@ -778,8 +786,17 @@ impl PlatformWindow for WindowsWindow {
         logical_point(point.x as f32, point.y as f32, scale_factor)
     }
 
+    fn accept_file_drop(&self) {
+        if self.state.ole_modifiers.get().is_some() {
+            self.state.ole_accepted.set(true);
+        }
+    }
+
     fn modifiers(&self) -> Modifiers {
-        current_modifiers()
+        self.state
+            .ole_modifiers
+            .get()
+            .unwrap_or_else(current_modifiers)
     }
 
     fn capslock(&self) -> Capslock {
@@ -1396,7 +1413,9 @@ fn windows_start_file_drag(inner: &Rc<WindowsWindowInner>, paths: &FileDragPaths
     // drag from a genuine external one.
     gpui::set_file_drag_session_active(true);
     let mut effect = DROPEFFECT::default();
-    let hr = unsafe { DoDragDrop(&data_object, &drop_source, DROPEFFECT_COPY, &mut effect) };
+    let hr = inner.state.mouse_capture.during_ole(|| unsafe {
+        DoDragDrop(&data_object, &drop_source, DROPEFFECT_COPY, &mut effect)
+    });
     gpui::set_file_drag_session_active(false);
 
     // The modal loop consumed the mouse-up; FileDropEvent::Ended lets gpui
@@ -1438,12 +1457,61 @@ pub(crate) fn log_drop_target_helper_result(operation: &str, result: windows::co
 #[implement(IDropTarget)]
 struct WindowsDragDropHandler(Rc<WindowsWindowInner>);
 
+// During the nested OLE loop the receiving window may never see the
+// corresponding key transitions. Both pressed and released bits supersede
+// the queue's key state. OLE does not report the Windows key or Alt here.
+fn ole_modifiers(mut modifiers: Modifiers, keys: MODIFIERKEYS_FLAGS) -> Modifiers {
+    modifiers.control = keys.contains(MK_CONTROL);
+    modifiers.shift = keys.contains(MK_SHIFT);
+    modifiers
+}
+
+// CF_HDROP gives the receiver paths, not ownership. A drop handler can
+// schedule an asynchronous operation on different files. Never authorize
+// an OLE source to remove the originals when that handler returns.
+fn file_effect(offered: DROPEFFECT, accepted: bool) -> DROPEFFECT {
+    if accepted && offered.contains(DROPEFFECT_COPY) {
+        DROPEFFECT_COPY
+    } else {
+        DROPEFFECT_NONE
+    }
+}
+
 impl WindowsDragDropHandler {
-    fn handle_drag_drop(&self, input: PlatformInput) {
-        if let Some(mut func) = self.0.state.callbacks.input.take() {
-            func(input);
-            self.0.state.callbacks.input.set(Some(func));
+    fn handle_drag_drop(&self, event: FileDropEvent, keys: MODIFIERKEYS_FLAGS) -> bool {
+        let state = &self.0.state;
+        let Some(mut func) = state.callbacks.input.take() else {
+            return false;
+        };
+        let submit = matches!(&event, FileDropEvent::Submit { .. });
+        // A deferred Submit would outlive its OLE key snapshot. Withdraw
+        // the drag instead of risking a move with an unknown modifier.
+        if gpui::app_is_borrowed() && !matches!(&event, FileDropEvent::Exited) {
+            if submit {
+                func(PlatformInput::FileDrop(FileDropEvent::Exited));
+            }
+            state.callbacks.input.set(Some(func));
+            return false;
         }
+        state.ole_accepted.set(false);
+        let previous = state
+            .ole_modifiers
+            .replace(Some(ole_modifiers(current_modifiers(), keys)));
+        func(PlatformInput::FileDrop(event));
+        state.ole_modifiers.set(previous);
+        state.callbacks.input.set(Some(func));
+        !submit || state.ole_accepted.get()
+    }
+
+    fn position(&self, mut point: POINT) -> Point<Pixels> {
+        unsafe { ScreenToClient(self.0.hwnd, &mut point) }
+            .ok()
+            .log_err();
+        logical_point(
+            point.x as f32,
+            point.y as f32,
+            self.0.state.scale_factor.get(),
+        )
     }
 }
 
@@ -1452,11 +1520,14 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
     fn DragEnter(
         &self,
         pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         unsafe {
+            self.0.state.ole_files.set(false);
+            let offered = *pdweffect;
+            *pdweffect = DROPEFFECT_NONE;
             let idata_obj = pdataobj.ok()?;
             let config = FORMATETC {
                 cfFormat: CF_HDROP.0,
@@ -1465,45 +1536,37 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
                 lindex: -1,
                 tymed: TYMED_HGLOBAL.0 as _,
             };
-            let cursor_position = POINT { x: pt.x, y: pt.y };
-            if idata_obj.QueryGetData(&config as _) == S_OK {
-                *pdweffect = DROPEFFECT_COPY;
-                let Some(mut idata) = idata_obj.GetData(&config as _).log_err() else {
-                    return Ok(());
-                };
-                if idata.u.hGlobal.is_invalid() {
-                    return Ok(());
-                }
-                let hdrop = HDROP(idata.u.hGlobal.0);
+            let point = POINT { x: pt.x, y: pt.y };
+            if offered.contains(DROPEFFECT_COPY)
+                && idata_obj.QueryGetData(&config as _) == S_OK
+                && let Some(mut idata) = idata_obj.GetData(&config as _).log_err()
+            {
                 let mut paths = SmallVec::<[PathBuf; 2]>::new();
-                with_file_names(hdrop, |file_name| {
-                    if let Some(path) = PathBuf::from_str(&file_name).log_err() {
-                        paths.push(path);
-                    }
-                });
+                if !idata.u.hGlobal.is_invalid() {
+                    let hdrop = HDROP(idata.u.hGlobal.0);
+                    with_file_names(hdrop, |file_name| {
+                        if let Some(path) = PathBuf::from_str(&file_name).log_err() {
+                            paths.push(path);
+                        }
+                    });
+                }
                 ReleaseStgMedium(&mut idata);
-                let mut cursor_position = cursor_position;
-                ScreenToClient(self.0.hwnd, &mut cursor_position)
-                    .ok()
-                    .log_err();
-                let scale_factor = self.0.state.scale_factor.get();
-                let input = PlatformInput::FileDrop(FileDropEvent::Entered {
-                    position: logical_point(
-                        cursor_position.x as f32,
-                        cursor_position.y as f32,
-                        scale_factor,
-                    ),
-                    paths: ExternalPaths(paths),
-                });
-                self.handle_drag_drop(input);
-            } else {
-                *pdweffect = DROPEFFECT_NONE;
+                let accepted = !paths.is_empty()
+                    && self.handle_drag_drop(
+                        FileDropEvent::Entered {
+                            position: self.position(point),
+                            paths: ExternalPaths(paths),
+                        },
+                        keys,
+                    );
+                self.0.state.ole_files.set(accepted);
+                *pdweffect = file_effect(offered, accepted);
             }
             crate::fast::drop_target_helper::drag_enter(
                 &self.0.drop_target_helper,
                 self.0.hwnd,
                 idata_obj,
-                &cursor_position,
+                &point,
                 *pdweffect,
             );
         }
@@ -1512,75 +1575,104 @@ impl IDropTarget_Impl for WindowsDragDropHandler_Impl {
 
     fn DragOver(
         &self,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let point = POINT { x: pt.x, y: pt.y };
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
+            let offered = *pdweffect;
+            let accepted = self.0.state.ole_files.get()
+                && offered.contains(DROPEFFECT_COPY)
+                && self.handle_drag_drop(
+                    FileDropEvent::Pending {
+                        position: self.position(point),
+                    },
+                    keys,
+                );
+            *pdweffect = file_effect(offered, accepted);
             crate::fast::drop_target_helper::drag_over(
                 &self.0.drop_target_helper,
-                &cursor_position,
+                &point,
                 *pdweffect,
             );
-            ScreenToClient(self.0.hwnd, &mut cursor_position)
-                .ok()
-                .log_err();
         }
-        let scale_factor = self.0.state.scale_factor.get();
-        let input = PlatformInput::FileDrop(FileDropEvent::Pending {
-            position: logical_point(
-                cursor_position.x as f32,
-                cursor_position.y as f32,
-                scale_factor,
-            ),
-        });
-        self.handle_drag_drop(input);
-
         Ok(())
     }
 
     fn DragLeave(&self) -> windows::core::Result<()> {
         crate::fast::drop_target_helper::drag_leave(&self.0.drop_target_helper);
-        let input = PlatformInput::FileDrop(FileDropEvent::Exited);
-        self.handle_drag_drop(input);
-
+        if self.0.state.ole_files.replace(false) {
+            self.handle_drag_drop(FileDropEvent::Exited, MODIFIERKEYS_FLAGS::default());
+        }
         Ok(())
     }
 
     fn Drop(
         &self,
         pdataobj: windows::core::Ref<IDataObject>,
-        _grfkeystate: MODIFIERKEYS_FLAGS,
+        keys: MODIFIERKEYS_FLAGS,
         pt: &POINTL,
         pdweffect: *mut DROPEFFECT,
     ) -> windows::core::Result<()> {
         let idata_obj = pdataobj.ok()?;
-        let mut cursor_position = POINT { x: pt.x, y: pt.y };
+        let point = POINT { x: pt.x, y: pt.y };
         unsafe {
-            *pdweffect = DROPEFFECT_COPY;
+            let offered = *pdweffect;
+            *pdweffect = DROPEFFECT_NONE;
+            if self.0.state.ole_files.replace(false) {
+                if offered.contains(DROPEFFECT_COPY) {
+                    let accepted = self.handle_drag_drop(
+                        FileDropEvent::Submit {
+                            position: self.position(point),
+                        },
+                        keys,
+                    );
+                    *pdweffect = file_effect(offered, accepted);
+                } else {
+                    self.handle_drag_drop(FileDropEvent::Exited, keys);
+                }
+            }
             crate::fast::drop_target_helper::drop(
                 &self.0.drop_target_helper,
                 idata_obj,
-                &cursor_position,
+                &point,
                 *pdweffect,
             );
-            ScreenToClient(self.0.hwnd, &mut cursor_position)
-                .ok()
-                .log_err();
         }
-        let scale_factor = self.0.state.scale_factor.get();
-        let input = PlatformInput::FileDrop(FileDropEvent::Submit {
-            position: logical_point(
-                cursor_position.x as f32,
-                cursor_position.y as f32,
-                scale_factor,
-            ),
-        });
-        self.handle_drag_drop(input);
-
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod file_drop_tests {
+    use super::{file_effect, ole_modifiers};
+    use gpui::Modifiers;
+    use windows::Win32::System::{
+        Ole::{DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_NONE},
+        SystemServices::{MK_CONTROL, MK_SHIFT},
+    };
+
+    #[test]
+    fn ole_keys_replace_stale_ctrl_and_shift_in_both_directions() {
+        let start = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        let pressed = ole_modifiers(start, MK_CONTROL);
+        assert!(pressed.control && !pressed.shift && pressed.alt);
+        assert_eq!(ole_modifiers(pressed, MK_SHIFT), start);
+    }
+
+    #[test]
+    fn only_accepted_copy_capable_transfers_report_success() {
+        assert_eq!(file_effect(DROPEFFECT_MOVE, true), DROPEFFECT_NONE);
+        assert_eq!(file_effect(DROPEFFECT_COPY, false), DROPEFFECT_NONE);
+        assert_eq!(
+            file_effect(DROPEFFECT_COPY | DROPEFFECT_MOVE, true),
+            DROPEFFECT_COPY
+        );
     }
 }
 

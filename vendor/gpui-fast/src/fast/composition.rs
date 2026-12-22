@@ -1666,6 +1666,13 @@ fn native_mouse(window: &Window, event: &dyn Any) -> bool {
     native_target(window, false).is_some()
 }
 
+#[cfg(windows)]
+pub(crate) fn cancel_mouse_capture(window: &Window) {
+    let mut state = window.fast_composition.0.borrow_mut();
+    state.pointer_capture = None;
+    state.pressed_buttons.clear();
+}
+
 pub(crate) fn bubble_mouse(window: &Window, event: &dyn Any, cx: &crate::App) -> bool {
     cx.propagate_event && (cx.has_active_drag() || !native_mouse(window, event))
 }

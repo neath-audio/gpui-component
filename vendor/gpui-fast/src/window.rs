@@ -6870,6 +6870,37 @@ impl Window {
         // Handlers may set this to true by calling `prevent_default`.
         self.default_prevented = false;
 
+        // A native drag can start in another window. The target may have
+        // missed both the press and the release of the copy modifier.
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        match &event {
+            PlatformInput::FileDrop(
+                FileDropEvent::Entered { .. }
+                | FileDropEvent::Pending { .. }
+                | FileDropEvent::Submit { .. },
+            ) => {
+                self.modifiers = self.platform_window.modifiers();
+            }
+            #[cfg(target_os = "windows")]
+            PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {
+                // OLE can consume the up, and capture can be taken even
+                // before a press crosses the drag threshold. Cancel without
+                // dispatching a synthetic click or committing a drop.
+                self.release_pointer();
+                crate::fast::composition::cancel_mouse_capture(self);
+                self.long_press_capture = None;
+                for state in self.rendered_frame.element_states.values() {
+                    if let Some(Some(element)) = state
+                        .inner
+                        .downcast_ref::<Option<crate::InteractiveElementState>>()
+                    {
+                        element.cancel_mouse_press();
+                    }
+                }
+            }
+            _ => {}
+        }
+
         let event = match event {
             // Track the mouse position with our own state, since accessing the platform
             // API for the mouse position can only occur on the main thread.
@@ -6928,7 +6959,7 @@ impl Window {
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position,
                         pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                     })
                 }
                 FileDropEvent::Pending { position } => {
@@ -6936,7 +6967,7 @@ impl Window {
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position,
                         pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                     })
                 }
                 FileDropEvent::Submit { position } => {
@@ -6945,7 +6976,7 @@ impl Window {
                     PlatformInput::MouseUp(MouseUpEvent {
                         button: MouseButton::Left,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                         click_count: 1,
                     })
                 }
@@ -7250,12 +7281,15 @@ impl Window {
 
         self.rendered_frame.mouse_listeners = mouse_listeners;
 
+        let ends_press = event.downcast_ref::<MouseUpEvent>().is_some_and(|up| {
+            !cfg!(windows) || up.button == MouseButton::Left || !cx.has_active_drag()
+        });
         if cx.has_active_drag() {
             if event.is::<MouseMoveEvent>() {
                 // If this was a mouse move event, redraw the window so that the
                 // active drag can follow the mouse cursor.
                 self.refresh();
-            } else if event.is::<MouseUpEvent>() {
+            } else if ends_press {
                 // If this was a mouse up event, cancel the active drag and redraw
                 // the window.
                 cx.active_drag = None;
@@ -7264,7 +7298,7 @@ impl Window {
         }
 
         // Auto-release pointer capture on mouse up
-        if event.is::<MouseUpEvent>() && self.captured_hitbox.is_some() {
+        if ends_press && self.captured_hitbox.is_some() {
             self.captured_hitbox = None;
         }
 

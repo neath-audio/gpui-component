@@ -166,8 +166,6 @@ struct ColDrag {
     origin: usize,
     /// Where it is now.
     at: usize,
-    /// Whether the header has been painted since the column last moved.
-    settled: bool,
     /// Ends the drag when its chip goes away.
     _ended: Subscription,
 }
@@ -1109,10 +1107,6 @@ where
                 .map(|group| &group.column.key)
                 .eq(&keys)
             {
-                // The new groups have no bounds until they are painted.
-                if let Some(drag) = &mut self.col_drag {
-                    drag.settled = false;
-                }
                 cx.notify();
             } else {
                 self.col_drag = None;
@@ -1953,7 +1947,6 @@ where
         self.col_drag = Some(ColDrag {
             origin: col_ix,
             at: col_ix,
-            settled: true,
             _ended: ended,
         });
     }
@@ -1967,10 +1960,6 @@ where
         let at = drag.at;
         let to_ix = match x {
             None => drag.origin,
-            // A move leaves every column with the bounds of its old place
-            // until the header is painted again, so a pointer move before
-            // then would be answered from where the columns no longer are.
-            Some(_) if !drag.settled => return,
             Some(x) => match self.drag_gap_at(x, at) {
                 Some(gap) if at < gap => gap - 1,
                 Some(gap) => gap,
@@ -1984,7 +1973,6 @@ where
         self.move_column(at, to_ix, window, cx);
         if let Some(drag) = &mut self.col_drag {
             drag.at = to_ix;
-            drag.settled = false;
         }
     }
 
@@ -2011,22 +1999,31 @@ where
             return None;
         }
 
-        // Columns scrolled beneath the fixed regions keep stale bounds, so
-        // resolve `x` against the fixed columns alone when it falls in either
-        // region, and against the visible scrollable columns otherwise.
-        let candidates = match pointer_side {
-            Some(ColumnFixed::Left) => 0..scrollable_cols.start,
-            Some(ColumnFixed::Right) => scrollable_cols.end..self.col_groups.len(),
-            None => self.calculate_visible_leaf_col_range(scrollable_cols).0,
-        };
-
-        // The gap sits after the last candidate column whose center is left of `x`.
-        let mut gap = candidates.start;
-        for ix in candidates {
-            if x < self.col_groups[ix].bounds.center().x {
-                break;
+        // Individual cells still have their old bounds until the next paint.
+        // The pane stays put and move_column rebuilds col_origins immediately,
+        // including for columns virtualized out of the scrolling pane.
+        let (columns, left) = match pointer_side {
+            Some(ColumnFixed::Left) => {
+                (0..scrollable_cols.start, self.fixed_head_cols_bounds.left())
             }
-            gap = ix + 1;
+            Some(ColumnFixed::Right) => (
+                scrollable_cols.end..self.col_groups.len(),
+                self.fixed_right_head_cols_bounds.left(),
+            ),
+            None => (
+                scrollable_cols,
+                self.horizontal_scroll_handle.bounds().left()
+                    + self.horizontal_scroll_handle.offset().x,
+            ),
+        };
+        let x = x - left + self.col_origins[columns.start];
+        // Locate the column under the pointer, then choose the nearer edge.
+        let mut gap =
+            columns.start + self.col_origins[columns.clone()].partition_point(|&start| start <= x);
+        if gap > columns.start
+            && x < self.col_origins[gap - 1] + self.col_groups[gap - 1].width / 2.
+        {
+            gap -= 1;
         }
 
         // No gap if dropping there would put the dragged column back to
@@ -2754,15 +2751,28 @@ where
                         return;
                     }
 
+                    if e.event.pressed_button.is_none() {
+                        // No release position was delivered. Keep the last held
+                        // order and end the gesture before hover can change it.
+                        table.col_drag = None;
+                        cx.stop_active_drag(window);
+                        return;
+                    }
+
+                    if e.event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+
                     // The column follows the pointer along the header and
                     // goes back while the pointer is anywhere else.
                     let over_header = e.bounds.contains(&e.event.position);
                     table.drag_column_to(over_header.then_some(e.event.position.x), window, cx);
                 }),
             )
-            .on_drop(cx.listener(|table, drag: &DragColumn, _, cx| {
-                // The column is already where it was let go.
+            .on_drop(cx.listener(|table, drag: &DragColumn, window, cx| {
                 if drag.entity_id == cx.entity_id() {
+                    // The release can cross another midpoint without a preceding move.
+                    table.drag_column_to(Some(window.mouse_position().x), window, cx);
                     table.col_drag = None;
                 }
             }))
@@ -3502,10 +3512,6 @@ where
 {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.measure(window, cx);
-        // This frame paints the header, which gives each column its bounds.
-        if let Some(drag) = &mut self.col_drag {
-            drag.settled = true;
-        }
 
         let columns_count = self.delegate.columns_count(cx);
         let scrollable_cols = self.scrollable_cols();
@@ -5773,12 +5779,13 @@ mod neath_tests {
 mod column_drag_tests {
     use super::*;
     use gpui::{
-        App, Background, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
+        App, Background, Entity, Modifiers, MouseButton, MouseMoveEvent, MouseUpEvent,
+        PlatformInput, TestAppContext, VisualTestContext, point,
     };
 
     struct Columns {
-        /// Key, width, pinned to the left.
-        columns: Vec<(&'static str, f32, bool)>,
+        /// Key, width, pinned side.
+        columns: Vec<(&'static str, f32, Option<ColumnFixed>)>,
         moves: Vec<(usize, usize)>,
     }
 
@@ -5792,7 +5799,7 @@ mod column_drag_tests {
         fn column(&self, col: usize, _: &App) -> Column {
             let (key, width, pinned) = self.columns[col];
             let column = Column::new(key, key).width(px(width));
-            if pinned { column.fixed_left() } else { column }
+            column.when_some(pinned, |column, side| column.fixed(side))
         }
         fn move_column(
             &mut self,
@@ -5828,7 +5835,7 @@ mod column_drag_tests {
     }
 
     fn table<'a>(
-        columns: &[(&'static str, f32, bool)],
+        columns: &[(&'static str, f32, Option<ColumnFixed>)],
         cx: &'a mut TestAppContext,
     ) -> (Entity<TableState<Columns>>, &'a mut VisualTestContext) {
         cx.update(crate::init);
@@ -5883,8 +5890,116 @@ mod column_drag_tests {
         cx.simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
     }
 
-    const THREE: [(&str, f32, bool); 3] =
-        [("a", 100., false), ("b", 100., false), ("c", 100., false)];
+    const THREE: [(&str, f32, Option<ColumnFixed>); 3] =
+        [("a", 100., None), ("b", 100., None), ("c", 100., None)];
+
+    /// Deliver several pointer events in a single window update, with no frame
+    /// to refresh the header bounds between them.
+    fn quick_release(moves: &[Point<Pixels>], release: Point<Pixels>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            assert!(cx.has_active_drag());
+            for &position in moves {
+                window.dispatch_event(
+                    PlatformInput::MouseMove(MouseMoveEvent {
+                        position,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Modifiers::default(),
+                    }),
+                    cx,
+                );
+            }
+            window.dispatch_event(
+                PlatformInput::MouseUp(MouseUpEvent {
+                    position: release,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+    }
+
+    #[cfg(all(windows, feature = "gpui-fast"))]
+    #[gpui::test]
+    fn a_secondary_release_does_not_drop_the_held_header(cx: &mut TestAppContext) {
+        let (_table, cx) = table(&THREE, cx);
+        let past_b = header(1, cx).center() + point(px(2.), px(0.));
+        let past_c = header(2, cx).center() + point(px(2.), px(0.));
+        hold(0, cx);
+        cx.simulate_mouse_down(past_b, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(past_b, MouseButton::Right, Modifiers::default());
+        cx.update(|_, cx| assert!(cx.has_active_drag()));
+        quick_release(&[past_c], past_c, cx);
+        assert_eq!(shown(cx), ["b", "c", "a"]);
+    }
+
+    #[gpui::test]
+    fn quick_release_uses_the_final_position_between_paints(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let past_b = header(1, cx).center() + point(px(2.), px(0.));
+        let past_c = header(2, cx).center() + point(px(2.), px(0.));
+        let before_a = hold(0, cx) - point(px(2.), px(0.));
+        quick_release(&[past_b, past_c], past_c, cx);
+        assert_eq!(shown(cx), ["b", "c", "a"]);
+        table.read_with(cx, |table, _| {
+            assert_eq!(table.delegate.moves, [(0, 1), (1, 2)])
+        });
+
+        // No final move event: the release itself crosses the last midpoint.
+        hold(2, cx);
+        quick_release(&[past_b - point(px(4.), px(0.))], before_a, cx);
+        assert_eq!(shown(cx), ["a", "b", "c"]);
+    }
+
+    #[gpui::test]
+    fn quick_release_respects_scrolling_and_both_pinned_regions(cx: &mut TestAppContext) {
+        let (table, cx) = table(
+            &[
+                ("p", 70., Some(ColumnFixed::Left)),
+                ("offscreen", 360., None),
+                ("a", 140., None),
+                ("b", 60., None),
+                ("c", 100., None),
+                ("x", 60., Some(ColumnFixed::Right)),
+                ("y", 80., Some(ColumnFixed::Right)),
+            ],
+            cx,
+        );
+        header(0, cx);
+        cx.update(|_, cx| table.update(cx, |table, cx| table.scroll_to_col(4, cx)));
+        let past_b = header(3, cx).center() + point(px(2.), px(0.));
+        let past_c = header(4, cx).center() + point(px(2.), px(0.));
+        let past_y = header(6, cx).center() + point(px(2.), px(0.));
+        let before_p = header(0, cx).center() - point(px(2.), px(0.));
+        hold(2, cx);
+        quick_release(&[past_b, past_c], past_y, cx);
+        table.read_with(cx, |table, _| {
+            assert!(table.horizontal_scroll_handle.offset().x < px(0.));
+            assert_eq!(table.delegate.moves, [(2, 3), (3, 4)]);
+        });
+
+        hold(5, cx);
+        quick_release(&[before_p], past_y, cx);
+        table.read_with(cx, |table, _| {
+            assert_eq!(table.delegate.moves, [(2, 3), (3, 4), (5, 6)]);
+        });
+    }
+
+    #[gpui::test]
+    fn a_hover_after_a_missed_release_keeps_the_last_held_order(cx: &mut TestAppContext) {
+        let (table, cx) = table(&THREE, cx);
+        let past_b = header(1, cx).center() + point(px(2.), px(0.));
+        let past_c = header(2, cx).center() + point(px(2.), px(0.));
+        hold(0, cx);
+        drag_to(past_b, cx);
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+        cx.simulate_mouse_move(past_c, None, Modifiers::default());
+        assert!(!cx.update(|_, cx| cx.has_active_drag()));
+        assert_eq!(shown(cx), ["b", "a", "c"]);
+        table.read_with(cx, |table, _| assert_eq!(table.delegate.moves, [(0, 1)]));
+    }
 
     #[gpui::test]
     fn a_held_column_moves_when_the_pointer_passes_a_neighbours_middle(cx: &mut TestAppContext) {
@@ -5921,7 +6036,7 @@ mod column_drag_tests {
     }
 
     #[gpui::test]
-    fn a_held_column_waits_for_the_new_places_before_it_moves_again(cx: &mut TestAppContext) {
+    fn a_held_column_does_not_reverse_at_a_stale_midpoint(cx: &mut TestAppContext) {
         let (table, cx) = table(&THREE, cx);
         let middle_of_b = header(1, cx).center().x;
         hold(0, cx);
@@ -5949,7 +6064,7 @@ mod column_drag_tests {
     #[gpui::test]
     fn a_wide_column_past_a_narrow_one_does_not_flip_back(cx: &mut TestAppContext) {
         let (_, cx) = table(
-            &[("a", 300., false), ("b", 50., false), ("c", 100., false)],
+            &[("a", 300., None), ("b", 50., None), ("c", 100., None)],
             cx,
         );
         let middle_of_b = header(1, cx).center();
@@ -6053,10 +6168,10 @@ mod column_drag_tests {
     fn a_pinned_column_moves_only_among_the_pinned_ones(cx: &mut TestAppContext) {
         let (_, cx) = table(
             &[
-                ("p", 100., true),
-                ("q", 100., true),
-                ("a", 100., false),
-                ("b", 100., false),
+                ("p", 100., Some(ColumnFixed::Left)),
+                ("q", 100., Some(ColumnFixed::Left)),
+                ("a", 100., None),
+                ("b", 100., None),
             ],
             cx,
         );

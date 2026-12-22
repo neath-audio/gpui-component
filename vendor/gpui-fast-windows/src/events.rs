@@ -90,6 +90,11 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if matches!(msg, WM_MOUSEMOVE..=WM_MOUSEHWHEEL | WM_NCMOUSEMOVE..=WM_NCMBUTTONUP)
+            && !crate::fast::pointer_exit::flush_cancellation(self)
+        {
+            return LRESULT(0);
+        }
         let handled = match msg {
             // `DefWindowProc` answers `MA_NOACTIVATE` for a left click on `HTCAPTION`.
             // The activation is only triggered when `DefWindowProc` handles the following `WM_NCLBUTTONDOWN`.
@@ -114,6 +119,15 @@ impl WindowsWindowInner {
             WM_PAINT => self.handle_paint_msg(handle),
             WM_CLOSE => self.handle_close_msg(),
             WM_DESTROY => self.handle_destroy_msg(),
+            WM_CANCELMODE => {
+                crate::fast::pointer_exit::capture_lost(self);
+                // DefWindowProc releases capture and cancels native modal actions.
+                None
+            }
+            WM_CAPTURECHANGED if lparam.0 != handle.0 as isize => {
+                crate::fast::pointer_exit::capture_lost(self);
+                Some(0)
+            }
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
             WM_MOUSELEAVE | WM_NCMOUSELEAVE => {
                 crate::fast::pointer_exit::handle_mouse_leave(self, handle, msg)
@@ -375,6 +389,9 @@ impl WindowsWindowInner {
             _ => None,
         };
 
+        let pressed_button =
+            pressed_button.filter(|button| !self.state.mouse_capture.cancelled(*button));
+
         // Suppress synthetic WM_MOUSEMOVE events that Windows fires when a window
         // repaints under the cursor (e.g. command palette opening). These are not
         // real mouse movements and should not move the editor cursor or clobber
@@ -529,6 +546,7 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         unsafe { SetCapture(handle) };
+        self.state.mouse_capture.press(button);
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -554,11 +572,13 @@ impl WindowsWindowInner {
 
     fn handle_mouse_up_msg(
         &self,
-        _handle: HWND,
+        handle: HWND,
         button: MouseButton,
         lparam: LPARAM,
     ) -> Option<isize> {
-        crate::fast::pointer_exit::release_capture();
+        if !crate::fast::pointer_exit::release_capture(self, handle, button) {
+            return Some(0);
+        }
 
         let Some(mut func) = self.state.callbacks.input.take() else {
             return Some(1);
@@ -1177,6 +1197,7 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        self.state.mouse_capture.new_press(button);
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
             let mut cursor_point = POINT {
@@ -1224,6 +1245,9 @@ impl WindowsWindowInner {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> Option<isize> {
+        if !self.state.mouse_capture.release(button) {
+            return Some(0);
+        }
         if let Some(mut func) = self.state.callbacks.input.take() {
             let scale_factor = self.state.scale_factor.get();
 
@@ -1460,7 +1484,10 @@ impl WindowsWindowInner {
 
     fn handle_start_external_drag(self: &Rc<Self>, handle: HWND) -> Option<isize> {
         let global = self.state.pending_external_drag.take()?;
-        start_file_drag(handle, global).log_err();
+        self.state
+            .mouse_capture
+            .during_ole(|| start_file_drag(handle, global))
+            .log_err();
         // GPUI handed its drag to the platform when it accepted this drag, and only `Ended`
         // gives it back. When this message is handled in a nested message loop while the
         // input callback is running, deliver `Ended` once that update completes instead.
