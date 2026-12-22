@@ -5482,7 +5482,8 @@ mod neath_tests {
     }
 
     /// Lines the table draws on its own: an edge under a row or a header row,
-    /// and the 1 px divider at a column's trailing edge.
+    /// and the 1 px divider at a column's trailing edge. GPUI Fast paints a
+    /// plain edge as a filled strip, so there a line is known by its fill.
     fn painted_table_lines(cx: &mut VisualTestContext) -> usize {
         cx.update(|window, cx| {
             let _ = window.draw(cx);
@@ -5496,8 +5497,9 @@ mod neath_tests {
                     let edge = quad.border_widths.bottom > none
                         && quad.border_widths.top == none
                         && (quad.border_color == row_line || quad.border_color == rule);
-                    let divider = quad.background == gpui::Background::from(row_line);
-                    edge || divider
+                    let filled = quad.background == gpui::Background::from(row_line)
+                        || quad.background == gpui::Background::from(rule);
+                    edge || filled
                 })
                 .count()
         })
@@ -5510,6 +5512,12 @@ mod neath_tests {
         let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
         let table = root.read_with(cx, |root, _| root.table.clone());
+        // A bordered table rounds its header, and GPUI Fast paints a rounded
+        // clip's content into a clip group that `painted_quads` does not list.
+        table.update(cx, |table, cx| {
+            table.options.bordered = false;
+            cx.notify();
+        });
 
         assert!(
             painted_table_lines(cx) > 0,
