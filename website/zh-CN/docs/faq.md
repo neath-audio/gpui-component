@@ -9,7 +9,7 @@ order: -13.5
 ## GPUI Kit 是 Zed GPUI 的 fork 吗？
 
 不是。GPUI Kit 是构建在 GPUI（Zed Industries 的 UI 框架）之上的框架，提供
-`gpui-base`、`gpui-component` 和 `gpui-shell`，不修改 GPUI 本身。GPUI Kit 由
+`gpui-base`、`gpui-neath` 和 `gpui-shell`，不修改 GPUI 本身。GPUI Kit 由
 Longbridge 开发，不是 Zed 官方项目。
 
 ## `gpui-pre-*` 包是什么？
@@ -47,7 +47,7 @@ gpui-kit = { version = "{{gpui_kit_version}}", features = ["gpui-fast"] }
 - **对比运行**：在仓库根目录可分别运行 `cargo run` 与 `cargo run --features gpui-fast` 对比两个后端。
 - **跳过编译上游 GPUI**：设置 `default-features = false`，再显式开启 `gpui-fast` 和所需层（如 `component`、`assets`、`test-support`、`inspector`、`profiler`）。
 - **Cargo feature 累加规则**：若 workspace 中其他 crate 启用了 `gpui-pre`，上游包仍会参与编译。不要把 `gpui-kit` 的 Fast 类型与直接依赖上游 GPUI 得到的类型混用。
-- **单独依赖子 crate**：直接依赖 `gpui-base`、`gpui-component`、`gpui-kit-assets`、`gpui-fps`、`gpui-webview` 或 `gpui-shell` 时，也需开启各自的 `gpui-fast` feature（`gpui-kit-assets` 还需启用 `bundled` 才能使用 `Assets`、`AllAssets` 与 `icon_assets!`）。
+- **单独依赖子 crate**：直接依赖 `gpui-base`、`gpui-neath`、`gpui-kit-assets`、`gpui-fps`、`gpui-webview` 或 `gpui-shell` 时，也需开启各自的 `gpui-fast` feature（`gpui-kit-assets` 还需启用 `bundled` 才能使用 `Assets`、`AllAssets` 与 `icon_assets!`）。
 
 ## 直接依赖 GPUI 时的 macOS 文字渲染：`font-kit`
 

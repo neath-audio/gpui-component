@@ -33,7 +33,7 @@ pub enum SeparatorStyle {
 ///
 /// ```rust
 /// use gpui::{div, ParentElement as _, Styled as _};
-/// use gpui_component::separator::Separator;
+/// use gpui_neath::separator::Separator;
 ///
 /// // Between actions in a toolbar.
 /// let _toolbar = div()

@@ -58,7 +58,7 @@ edition = "2024"
 
 [workspace.dependencies]
 gpui-kit = { path = "crates/kit", version = "1.1.0" }
-gpui-component = { path = "crates/component", version = "1.1.0", default-features = false }
+gpui-neath = { path = "crates/component", version = "1.1.0", default-features = false }
 gpui-base = { path = "crates/base", version = "1.1.0", default-features = false }
 gpui-component-macros = { path = "crates/component-macros", version = "1.1.0" }
 gpui-kit-assets = { path = "crates/assets", version = "1.1.0", default-features = false }
@@ -153,7 +153,7 @@ type_complexity = "allow"
 useless_conversion = "allow"
 
 # Keep Cargo's default of 256 codegen units. Incremental builds re-codegen
-# whole units, so with 16 units a one-line change in gpui-component or
+# whole units, so with 16 units a one-line change in gpui-neath or
 # gpui-base took about 50% more CPU to rebuild.
 [profile.dev]
 debug = "limited"

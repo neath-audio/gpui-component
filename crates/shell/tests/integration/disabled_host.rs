@@ -55,7 +55,7 @@ fn mount(
             .mount_application(&loaded, window, cx)
             .expect("mount");
         *capture.borrow_mut() = Some(view.clone());
-        gpui_component::Root::new(view, window, cx)
+        gpui_neath::Root::new(view, window, cx)
     });
     let context = VisualTestContext::from_window(*window.deref(), cx);
     let view = mounted.borrow().clone().unwrap();
@@ -78,7 +78,7 @@ fn a_disabled_input_takes_no_text(cx: &mut TestAppContext) {
     for (disabled, expected) in [(false, "text:typed;"), (true, "text:;")] {
         let source = r#"
 import { div, View } from "gpui-kit";
-import { Input, InputState } from "gpui-component";
+import { Input, InputState } from "gpui-neath";
 export default class App extends View {
   init() { this.input = InputState(); }
   render() {
@@ -110,7 +110,7 @@ fn a_disabled_picker_does_not_open(cx: &mut TestAppContext) {
             let source = format!(
                 r#"
 import {{ div, View }} from "gpui-kit";
-import {{ Combobox, Select }} from "gpui-component";
+import {{ Combobox, Select }} from "gpui-neath";
 export default class App extends View {{
   init() {{ this.picked = "none"; }}
   render() {{
@@ -138,7 +138,7 @@ fn a_disabled_menu_and_menu_item_are_disabled_in_the_application_menus(cx: &mut 
         cx,
         r#"
 import { View } from "gpui-kit";
-import { Menu, MenuBar, MenuItem } from "gpui-component";
+import { Menu, MenuBar, MenuItem } from "gpui-neath";
 export default class App extends View {
   render() {
     return new MenuBar("main-menu")
@@ -153,7 +153,7 @@ export default class App extends View {
     draw(&mut context, &view);
     draw(&mut context, &view);
     context.update(|_, cx| {
-        let menus = gpui_component::GlobalState::global(cx).app_menus();
+        let menus = gpui_neath::GlobalState::global(cx).app_menus();
         assert_eq!(
             menus.iter().map(|menu| menu.disabled).collect::<Vec<_>>(),
             [false, true]
@@ -173,7 +173,7 @@ fn a_disabled_questionnaire_choice_cannot_be_chosen(cx: &mut TestAppContext) {
         cx,
         r#"
 import { div, View } from "gpui-kit";
-import { Questionnaire, QuestionnaireChoice, QuestionnaireItem } from "gpui-component";
+import { Questionnaire, QuestionnaireChoice, QuestionnaireItem } from "gpui-neath";
 export default class App extends View {
   render() {
     return div().w(500).h(400)

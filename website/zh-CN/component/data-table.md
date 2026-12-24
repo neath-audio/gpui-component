@@ -323,7 +323,7 @@ let state = cx.new(|cx| TableState::new(delegate, window, cx).multiple(true));
 没有行标识时，行被排序或筛选后，选择停留在原来的行位置上。在 `TableDelegate::row_key` 里返回稳定的标识，选择就会跟着行走。被筛选隐藏的行仍保持选中，清除筛选后会重新显示为选中。要么每一行都返回标识，要么都不返回。绘制时每个可见行都会调用一次，所以它必须是 O(1) 且不分配内存，最好用 `u64` id：
 
 ```rust
-use gpui_component::SelectionKey;
+use gpui_neath::SelectionKey;
 
 impl TableDelegate for FilesDelegate {
     fn row_key(&self, row_ix: usize, _: &App) -> Option<SelectionKey> {
@@ -347,7 +347,7 @@ impl TableDelegate for FilesDelegate {
 多选模式下，只有选择、锚点或键盘所在的行变化时，`selection_events()` 返回的实体才会发出 `SelectionChange`。`TableEvent::SelectRow` 仍然报告键盘所在的行；这一行处于选中状态时，`selected_row()` 返回它。
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = table.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {
@@ -381,7 +381,7 @@ state.update(cx, |state, cx| {
 表格同一时刻只有一个选中状态：未选中、选中一行、选中一列或选中一个单元格。`selection()` 把它作为一个 `TableSelection` 值返回，`set_selection()` 则整体写回，保存和恢复选中状态只需一读一写：
 
 ```rust
-use gpui_component::table::TableSelection;
+use gpui_neath::table::TableSelection;
 
 match state.read(cx).selection() {
     TableSelection::None => {}
@@ -604,14 +604,14 @@ fn th_bg(&self, col_ix: usize, cx: &App) -> Option<Background> {
 - `selectable(bool)`
 - `max_width(pixels)` - 设置拖拽调整列宽时的最大宽度，默认为 1200px；需要更宽的列时可以显式设置更大的值
 
-[DataTable]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.DataTable.html
-[TableState]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.TableState.html
-[TableDelegate]: https://docs.rs/gpui-component/latest/gpui_component/table/trait.TableDelegate.html
-[Column]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.Column.html
-[TableEvent]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.TableEvent.html
-[TableSelection]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.TableSelection.html
-[ColumnSort]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.ColumnSort.html
-[ColumnFixed]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.ColumnFixed.html
+[DataTable]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.DataTable.html
+[TableState]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.TableState.html
+[TableDelegate]: https://docs.rs/gpui-neath/latest/gpui_neath/table/trait.TableDelegate.html
+[Column]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.Column.html
+[TableEvent]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.TableEvent.html
+[TableSelection]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.TableSelection.html
+[ColumnSort]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.ColumnSort.html
+[ColumnFixed]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.ColumnFixed.html
 
 ## 筛选、行分组与单元格编辑
 

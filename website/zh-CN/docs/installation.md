@@ -66,7 +66,7 @@ Windows 用户请确认 `rustup show active-toolchain` 显示的是 `msvc` 目�
 gpui-kit = "{{gpui_kit_version}}"
 ```
 
-这一个依赖会自动引入配套版本的 GPUI、`gpui-base`、`gpui-component` 与默认图标资源，无需单独声明 GPUI。代码中通过 `use gpui_kit::*;` 使用 GPUI，通过 `gpui_kit::component`、`gpui_kit::base`、`gpui_kit::assets` 与 `gpui_kit::platform` 访问各层。
+这一个依赖会自动引入配套版本的 GPUI、`gpui-base`、`gpui-neath` 与默认图标资源，无需单独声明 GPUI。代码中通过 `use gpui_kit::*;` 使用 GPUI，通过 `gpui_kit::component`、`gpui_kit::base`、`gpui_kit::assets` 与 `gpui_kit::platform` 访问各层。
 
 - **新建自己的应用？** 直接进入 [Getting Started](./getting-started.md)。
 - **已检出本仓库？** 在仓库根目录运行 `cargo run -p hello_world`（首次编译需要数分钟）。窗口会显示 “Hello, World!” 和 **Let's Go!** 按钮，点击后终端输出 `Clicked!`。
@@ -90,7 +90,7 @@ Debug 构建下，GPUI、布局与文字排布默认不做优化，`cargo run` �
 ```toml
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
-gpui-component = { opt-level = 3 }
+gpui-neath = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }

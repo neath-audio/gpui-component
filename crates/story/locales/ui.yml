@@ -15,7 +15,7 @@ date_picker:
     zh-CN: "%{start}至%{end}"
     zh-HK: "%{start}至%{end}"
     fr: "Du %{start} au %{end}"
-gpui_component:
+gpui_neath:
   Calendar:
     week.0:
       fr: Di

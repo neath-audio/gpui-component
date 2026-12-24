@@ -21,7 +21,7 @@ GPUI Kit 是一个基于 GPUI 的 Rust 原生桌面应用框架，支持 macOS�
 | Crate | 定位 | 使用场景 |
 | --- | --- | --- |
 | `gpui-kit` | 应用统一入口（`use gpui_kit::*;`） | 应用默认依赖，整合 GPUI、Base、Component 与默认图标 |
-| `gpui-component` | 75+ 带样式组件、主题、数据表格、Dock 与代码编辑器 | 快速构建风格统一的 macOS/Windows 原生桌面界面 |
+| `gpui-neath` | 75+ 带样式组件、主题、数据表格、Dock 与代码编辑器 | 快速构建风格统一的 macOS/Windows 原生桌面界面 |
 | `gpui-base` | 无样式行为、Focus、浮层、虚拟列表、动效与语义 token | 复用交互与基础设施，在其上自建视觉体系 |
 | `gpui-shell` | 沙箱化 JavaScript 扩展宿主 | 可选运行时，为应用提供受控插件能力 |
 | `gpui` | 底层渲染、布局、Entity 与窗口运行时 | 由 `gpui-kit` 重导出并锁定配套上游版本（详见 [FAQ](./faq.md)） |

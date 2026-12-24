@@ -66,7 +66,7 @@ Add one dependency under `[dependencies]` in your `Cargo.toml`:
 gpui-kit = "{{gpui_kit_version}}"
 ```
 
-This pulls in matching GPUI crates, `gpui-base`, `gpui-component`, and default icon assets—no separate GPUI entry is needed. Import GPUI with `use gpui_kit::*;` and reach layers via `gpui_kit::component`, `gpui_kit::base`, `gpui_kit::assets`, and `gpui_kit::platform`.
+This pulls in matching GPUI crates, `gpui-base`, `gpui-neath`, and default icon assets—no separate GPUI entry is needed. Import GPUI with `use gpui_kit::*;` and reach layers via `gpui_kit::component`, `gpui_kit::base`, `gpui_kit::assets`, and `gpui_kit::platform`.
 
 - **Starting a new app?** Continue straight to [Getting Started](./getting-started.md).
 - **Working from a repo checkout?** Run `cargo run -p hello_world` from the repository root (the first build takes a few minutes). A window opens with “Hello, World!” and a **Let's Go!** button that prints `Clicked!` in the terminal.
@@ -90,7 +90,7 @@ Debug builds leave GPUI, layout, and text shaping unoptimized, which makes `carg
 ```toml
 [profile.dev.package]
 gpui-pre = { opt-level = 3 }
-gpui-component = { opt-level = 3 }
+gpui-neath = { opt-level = 3 }
 gpui-kit = { opt-level = 3 }
 gpui-kit-assets = { opt-level = 3 }
 gpui-pre-platform = { opt-level = 3 }

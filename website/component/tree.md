@@ -167,7 +167,7 @@ A disabled entry is never selected: Select All or a Shift range that spans it
 leaves it out, and Shift+arrows pass over it, as in a macOS outline view.
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = tree_state.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {

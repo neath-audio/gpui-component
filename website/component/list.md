@@ -327,7 +327,7 @@ every item or for none. The method runs once per visible item while painting,
 so keep it O(1) and allocation-free; a `u64` id is best:
 
 ```rust
-use gpui_component::SelectionKey;
+use gpui_neath::SelectionKey;
 
 impl ListDelegate for ContactsDelegate {
     fn item_key(&self, ix: IndexPath, _: &App) -> Option<SelectionKey> {
@@ -345,7 +345,7 @@ the selection changes. Read the state in that subscription, or on
 the state is being updated.
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = state.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {

@@ -312,7 +312,7 @@ impl ListDelegate for ContactsDelegate {
 在 `ListDelegate::item_key` 里返回稳定的标识，搜索后选择会跟着项走；没有标识时，搜索会清除选择。被搜索隐藏的项仍保持选中，重新出现时会显示为选中。要么每一项都返回标识，要么都不返回。绘制时每个可见项都会调用一次，所以它必须是 O(1) 且不分配内存，最好用 `u64` id：
 
 ```rust
-use gpui_component::SelectionKey;
+use gpui_neath::SelectionKey;
 
 impl ListDelegate for ContactsDelegate {
     fn item_key(&self, ix: IndexPath, _: &App) -> Option<SelectionKey> {
@@ -325,7 +325,7 @@ impl ListDelegate for ContactsDelegate {
 用 `selected_indices(cx)` 读取选择（会扫描所有项），用 `set_selected_indices(indices, window, cx)` 替换选择。多选模式下，只有选择变化时，`selection_events()` 返回的实体才会发出 `SelectionChange`。请在这个事件或 `ListEvent::Confirm` 的订阅回调里读取状态，不要在 `ListDelegate::confirm` 里读：它运行时状态正在更新。
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = state.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {

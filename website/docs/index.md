@@ -21,7 +21,7 @@ An application normally depends only on `gpui-kit` and adds `gpui-shell` separat
 | Crate | Role | When you use it |
 | --- | --- | --- |
 | `gpui-kit` | Umbrella entry point (`use gpui_kit::*;`) | Default dependency for applications; bundles GPUI, Base, Component, and icons |
-| `gpui-component` | 75+ styled components, themes, tables, dock, code editor | Fast path for a cohesive macOS/Windows-inspired desktop UI |
+| `gpui-neath` | 75+ styled components, themes, tables, dock, code editor | Fast path for a cohesive macOS/Windows-inspired desktop UI |
 | `gpui-base` | Unstyled behavior, focus, overlays, virtual lists, motion, tokens | Reusable interaction infrastructure under your own visual system |
 | `gpui-shell` | Sandboxed JavaScript extension host | Optional runtime for capability-gated plugins and scripts |
 | `gpui` | Underlying rendering, layout, entity, and window runtime | Re-exported by `gpui-kit`; pinned to matching upstream releases ([FAQ](./faq.md)) |

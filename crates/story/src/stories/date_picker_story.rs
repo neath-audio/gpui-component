@@ -17,9 +17,7 @@ fn format_date_range(value: calendar::Date, locale: &str) -> SharedString {
     let month = |date: civil::Date| match locale {
         "fr" => {
             // Reuse the Story's own calendar labels, lowercase within a date.
-            let key = date
-                .strftime("gpui_component.Calendar.month.%B")
-                .to_string();
+            let key = date.strftime("gpui_neath.Calendar.month.%B").to_string();
             t!(key, locale = locale).to_lowercase()
         }
         "zh-CN" | "zh-HK" => date.month().to_string(),

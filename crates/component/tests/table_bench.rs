@@ -5,8 +5,8 @@
 //! cells. The tests are ignored by default; run them in release mode:
 //!
 //! ```sh
-//! cargo test --release -p gpui-component --test table_bench -- --ignored --nocapture --test-threads=1
-//! cargo test --release -p gpui-component --features gpui-fast --test table_bench -- --ignored --nocapture --test-threads=1
+//! cargo test --release -p gpui-neath --test table_bench -- --ignored --nocapture --test-threads=1
+//! cargo test --release -p gpui-neath --features gpui-fast --test table_bench -- --ignored --nocapture --test-threads=1
 //! ```
 //!
 //! This binary installs a counting global allocator, so it is kept apart from
@@ -25,7 +25,7 @@ use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, TestAppContext, Window, div, point, px, size, uniform_list,
 };
-use gpui_component::table::{Column, DataTable, TableDelegate, TableState};
+use gpui_neath::table::{Column, DataTable, TableDelegate, TableState};
 
 struct CountingAlloc;
 
@@ -269,7 +269,7 @@ fn header() {
 #[gpui::test]
 #[ignore = "benchmark; run with --release --ignored --nocapture"]
 fn bench_table_frames(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
     header();
     for rows in [20, 2000] {
         for scenario in [

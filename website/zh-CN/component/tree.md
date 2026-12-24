@@ -116,7 +116,7 @@ let tree_state = cx.new(|cx| TreeState::new(cx).multiple(true).items(items));
 文件夹展开或折叠时，节点按 item id 保持选中。折叠进文件夹的节点仍然处于选中状态，再次展开时会重新显示为选中；`selected_indices()` 只按显示顺序返回可见节点。禁用的节点永远不会被选中：全选或 Shift 范围经过它时不包含它，Shift+方向键也会跳过它，与 macOS 大纲视图一致。
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = tree_state.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {

@@ -1,7 +1,7 @@
 //! An editable combobox must expose one control to assistive technology.
 
 use gpui::{AppContext as _, Context, IntoElement, Render, Role, TestAppContext, Window};
-use gpui_component::{
+use gpui_neath::{
     combobox::{Combobox, ComboboxState},
     input::{Input, InputState},
     searchable_list::SearchableVec,
@@ -49,7 +49,7 @@ fn roles_and_expanded(cx: &mut gpui::VisualTestContext) -> Vec<(Role, Option<boo
 
 #[gpui::test]
 fn an_editable_trigger_owns_the_combo_box_semantics(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
 
     let (view, cx) = cx.add_window_view(|window, cx| {
         let state =
@@ -80,7 +80,7 @@ fn an_editable_trigger_owns_the_combo_box_semantics(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_select_only_trigger_keeps_the_root_combo_box(cx: &mut TestAppContext) {
-    cx.update(gpui_component::init);
+    cx.update(gpui_neath::init);
 
     let (_, cx) = cx.add_window_view(|window, cx| {
         let state =

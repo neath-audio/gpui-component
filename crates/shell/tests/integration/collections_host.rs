@@ -129,7 +129,7 @@ fn collection_catalog_stays_bounded() {
 fn tree_native_interaction_and_data_sync_survive_public_js_refresh(cx: &mut TestAppContext) {
     let source = r#"
 import { View } from "gpui-kit";
-import { Tree, TreeItem } from "gpui-component";
+import { Tree, TreeItem } from "gpui-neath";
 export default class App extends View {
   init() { this.renders = 0; }
   render() { const updated = this.renders++ > 0;
@@ -209,7 +209,7 @@ fn a_disabled_tree_item_is_not_selected_by_a_click(cx: &mut TestAppContext) {
     for disabled in [false, true] {
         let source = format!(
             r#"import {{ View }} from "gpui-kit";
-import {{ Tree, TreeItem }} from "gpui-component";
+import {{ Tree, TreeItem }} from "gpui-neath";
 export default class App extends View {{ render() {{
   return new Tree("files").p(2).child(new TreeItem("readme", "README").disabled({disabled}));
 }} }}"#
@@ -230,7 +230,7 @@ export default class App extends View {{ render() {{
 fn draw_invalid(cx: &mut TestAppContext, expression: &str) -> Vec<String> {
     let source = format!(
         r#"import {{ View, div }} from "gpui-kit";
-import {{ Tree, TreeItem }} from "gpui-component";
+import {{ Tree, TreeItem }} from "gpui-neath";
 export default class App extends View {{ render() {{ return {expression}; }} }}"#
     );
     let (mut context, view, _app) = mount(cx, &source);

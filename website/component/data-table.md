@@ -412,7 +412,7 @@ once per visible row while painting, so keep it O(1) and allocation-free; a
 `u64` id is best:
 
 ```rust
-use gpui_component::SelectionKey;
+use gpui_neath::SelectionKey;
 
 impl TableDelegate for FilesDelegate {
     fn row_key(&self, row_ix: usize, _: &App) -> Option<SelectionKey> {
@@ -440,7 +440,7 @@ is on changes. `TableEvent::SelectRow` still reports that row, and
 `selected_row()` returns it while it is selected.
 
 ```rust
-use gpui_component::SelectionChange;
+use gpui_neath::SelectionChange;
 
 let events = table.read(cx).selection_events().clone();
 let _subscription = cx.subscribe(&events, |this, _, _: &SelectionChange, cx| {
@@ -457,7 +457,7 @@ A table holds one selection at a time: nothing, a row, a column, or a cell.
 is one read and one write:
 
 ```rust
-use gpui_component::table::TableSelection;
+use gpui_neath::table::TableSelection;
 
 match state.read(cx).selection() {
     TableSelection::None => {}
@@ -937,14 +937,14 @@ Tab and Shift+Tab move focus out of the table in both modes: the table is one ta
 - `ColumnWidthsChanged(Vec<Pixels>)` - Column widths changed
 - `MoveColumn(usize, usize)` - Column moved (from_ix, to_ix)
 
-[DataTable]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.DataTable.html
-[TableState]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.TableState.html
-[TableDelegate]: https://docs.rs/gpui-component/latest/gpui_component/table/trait.TableDelegate.html
-[Column]: https://docs.rs/gpui-component/latest/gpui_component/table/struct.Column.html
-[TableEvent]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.TableEvent.html
-[TableSelection]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.TableSelection.html
-[ColumnSort]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.ColumnSort.html
-[ColumnFixed]: https://docs.rs/gpui-component/latest/gpui_component/table/enum.ColumnFixed.html
+[DataTable]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.DataTable.html
+[TableState]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.TableState.html
+[TableDelegate]: https://docs.rs/gpui-neath/latest/gpui_neath/table/trait.TableDelegate.html
+[Column]: https://docs.rs/gpui-neath/latest/gpui_neath/table/struct.Column.html
+[TableEvent]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.TableEvent.html
+[TableSelection]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.TableSelection.html
+[ColumnSort]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.ColumnSort.html
+[ColumnFixed]: https://docs.rs/gpui-neath/latest/gpui_neath/table/enum.ColumnFixed.html
 
 ## Scroll bounce
 

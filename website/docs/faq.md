@@ -9,7 +9,7 @@ order: -13.5
 ## Is GPUI Kit a fork of Zed's GPUI?
 
 No. GPUI Kit is a framework layered on top of GPUI, the UI framework from Zed
-Industries. It adds `gpui-base`, `gpui-component` and `gpui-shell`; it does not
+Industries. It adds `gpui-base`, `gpui-neath` and `gpui-shell`; it does not
 modify GPUI itself. GPUI Kit is developed by Longbridge and is not an official
 Zed project.
 
@@ -67,7 +67,7 @@ gpui-kit = { version = "{{gpui_kit_version}}", features = ["gpui-fast"] }
   your workspace enables `gpui-pre`. Do not mix `gpui-kit`'s Fast types with a
   direct upstream GPUI dependency.
 - **Standalone crates:** if you depend directly on `gpui-base`,
-  `gpui-component`, `gpui-kit-assets`, `gpui-fps`, `gpui-webview`, or
+  `gpui-neath`, `gpui-kit-assets`, `gpui-fps`, `gpui-webview`, or
   `gpui-shell`, enable their `gpui-fast` feature too (`gpui-kit-assets` also
   needs `bundled` for `Assets`, `AllAssets`, and `icon_assets!`).
 
