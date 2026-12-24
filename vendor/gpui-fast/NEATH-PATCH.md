@@ -18,6 +18,8 @@ Neath's GPUI changes, carried from the `gpui-pre` 0.3.15 port:
   self-originated OS drag re-entering the window from a foreign one.
 - **Group drag-over hitboxes** (`elements/div.rs`): a group drag style applies
   to children without their own drag listener; regression test included.
+  Merged upstream as zed-industries/gpui#933 on 2026-12-24: drop it once a
+  GPUI Fast release contains that commit.
 
 - **Drops and cancelled presses** (`platform.rs`, `window.rs`,
   `fast/composition.rs`): `PlatformWindow::accept_file_drop` tells Windows that
