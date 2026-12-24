@@ -395,9 +395,6 @@ pub struct PopupMenu {
     /// Frames left to scroll the checked item into view on open. Zero once
     /// done, so the user's scrolling is not overridden afterwards.
     scroll_to_checked_frames: u8,
-    /// True until the first draw.
-    /// On the first draw, a menu that opens on its checked item highlights it.
-    highlights_checked_item: bool,
     /// Letters that the user typed since the last pause.
     /// The menu highlights the first item that starts with these letters.
     typed_prefix: String,
@@ -455,7 +452,6 @@ impl PopupMenu {
             scrollable: false,
             opens_on_checked_item: true,
             scroll_to_checked_frames: SCROLL_TO_CHECKED_FRAMES,
-            highlights_checked_item: true,
             typed_prefix: String::new(),
             _type_select_timeout: None,
             scroll_handle: ScrollHandle::default(),
@@ -930,7 +926,6 @@ impl PopupMenu {
         // The measurements went with the items: let a checked item in the new
         // content be scrolled to, even if the old content spent the frames.
         menu.scroll_to_checked_frames = SCROLL_TO_CHECKED_FRAMES;
-        menu.highlights_checked_item = true;
         *self = f(menu, window, cx);
         cx.notify();
     }
@@ -1119,7 +1114,7 @@ impl PopupMenu {
     /// or on its first item. Menus of commands, such as a context menu, pass
     /// `false`: their checks show toggles rather than a current value. Their
     /// submenus follow when the menu is drawn.
-    pub fn set_opens_on_checked_item(&mut self, opens_on_checked_item: bool) {
+    pub(crate) fn set_opens_on_checked_item(&mut self, opens_on_checked_item: bool) {
         self.opens_on_checked_item = opens_on_checked_item;
     }
 
@@ -1162,18 +1157,6 @@ impl PopupMenu {
                 self.scroll_to_checked_frames -= 1;
                 cx.notify();
             }
-        }
-    }
-
-    /// Highlight the checked item as the menu opens,
-    /// so the arrow keys move from the current value.
-    fn highlight_checked_item(&mut self) {
-        if !std::mem::take(&mut self.highlights_checked_item) || !self.opens_on_checked_item {
-            return;
-        }
-
-        if self.selected_index.is_none() {
-            self.selected_index = self.menu_items.iter().position(|item| item.is_checked());
         }
     }
 
@@ -1971,7 +1954,6 @@ impl Render for PopupMenu {
             }
         }
 
-        self.highlight_checked_item();
         self.scroll_to_checked_item(cx);
 
         let view = cx.entity();
@@ -3030,29 +3012,20 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_menu_that_opens_on_its_checked_item_highlights_it(cx: &mut gpui::TestAppContext) {
+    fn a_menu_with_a_checked_item_opens_with_nothing_highlighted(cx: &mut gpui::TestAppContext) {
         cx.update(crate::init);
         let (menu, cx) = cx.add_window_view(|_, cx| fruit_menu(cx));
         let focus = menu.read_with(cx, |menu, _| menu.focus_handle.clone());
         cx.update(|window, cx| focus.focus(window, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(selected_label(&menu, cx).as_deref(), Some("Cherry"));
+        assert_eq!(
+            selected_label(&menu, cx),
+            None,
+            "Return on a menu just opened must not run its checked item"
+        );
 
         cx.simulate_keystrokes("down");
-        assert_eq!(selected_label(&menu, cx).as_deref(), Some("Blueberry"));
-    }
-
-    #[gpui::test]
-    fn a_menu_of_commands_opens_with_nothing_highlighted(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::init);
-        let (menu, cx) = cx.add_window_view(|_, cx| {
-            let mut menu = fruit_menu(cx);
-            menu.set_opens_on_checked_item(false);
-            menu
-        });
-
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert_eq!(selected_label(&menu, cx), None);
+        assert_eq!(selected_label(&menu, cx).as_deref(), Some("Apple"));
     }
 
     #[gpui::test]

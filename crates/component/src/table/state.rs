@@ -7332,6 +7332,35 @@ mod neath_tests {
         );
     }
 
+    /// The table keeps its body's trigger for Shift+F10, and the trigger's
+    /// builder reads the table: neither may keep the other alive.
+    #[gpui::test]
+    fn a_closed_window_releases_the_table(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let table = {
+            let (root, cx) = cx.add_window_view(|window, cx| MenuRoot {
+                table: cx.new(|cx| {
+                    TableState::new(
+                        MenuDelegate {
+                            built: Rc::default(),
+                        },
+                        window,
+                        cx,
+                    )
+                }),
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let table = root.read_with(cx, |root, _| root.table.downgrade());
+            drop(root);
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            table
+        };
+        cx.update(|_| {});
+        assert!(table.upgrade().is_none(), "the table outlived its window");
+    }
+
     /// In the sibling panel, outside the table's bounds but inside the fake
     /// popup menu bounds registered by the test.
     fn sibling_menu_point() -> Point<Pixels> {
