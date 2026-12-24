@@ -20,7 +20,7 @@ impl Render for SaveStatus {
 /// stay one node with one identity from frame to frame. It also draws the text,
 /// which must not reach the tree a second time: a reader browsing the view
 /// would hear it twice. Its `live` property is
-/// not in the debug tree; `gpui-neath`'s unit tests check it.
+/// not in the debug tree; `gpui-component`'s unit tests check it.
 #[gpui_kit::test]
 fn live_region_stays_one_node_as_its_text_changes(cx: &mut TestAppContext) {
     // See `a11y_text::quick_start_text_is_in_the_accessibility_tree` for why this re-runs.

@@ -100,7 +100,7 @@ fn main() {
 
 ## 关闭 `assets` feature
 
-`gpui-kit` 设置 `default-features = false, features = ["gpui-pre", "component"]` 后不启用 `assets` feature。`gpui-neath` 用到其中的 `IconName` 和 `IconNamed`，所以 `gpui-kit-assets` 仍会被编译，但不包含 `rust-embed`，也不包含任何图标数据；`gpui_kit::assets` 也不再导出。
+`gpui-kit` 设置 `default-features = false, features = ["gpui-pre", "component"]` 后不启用 `assets` feature。`gpui-component` 用到其中的 `IconName` 和 `IconNamed`，所以 `gpui-kit-assets` 仍会被编译，但不包含 `rust-embed`，也不包含任何图标数据；`gpui_kit::assets` 也不再导出。
 
 图标由应用通过 `with_assets` 注册的 `AssetSource` 提供；注册自己的资源源即可只提供应用实际使用的图标，未注册时图标显示为空白。
 
@@ -335,6 +335,6 @@ Button::new("search")
 
 [rust-embed]: https://docs.rs/rust-embed/latest/rust_embed/
 [IconName]: https://docs.rs/gpui-kit-assets/{{gpui_kit_version}}/gpui_kit_assets/enum.IconName.html
-[Icon]: https://docs.rs/gpui-neath/latest/gpui_neath/struct.Icon.html
+[Icon]: https://docs.rs/gpui-component/latest/gpui_component/struct.Icon.html
 [assets]: https://github.com/longbridge/gpui-kit/tree/main/crates/assets/assets/icons
 [gpui-kit-assets]: https://docs.rs/crate/gpui-kit-assets/{{gpui_kit_version}}

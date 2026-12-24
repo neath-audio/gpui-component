@@ -590,7 +590,7 @@ fn change_appearance(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<Reply, String> {
-    use gpui_neath::{Theme, ThemeMode};
+    use gpui_component::{Theme, ThemeMode};
     let (mode, name) = match appearance {
         Appearance::Light => (ThemeMode::Light, "light"),
         Appearance::Dark => (ThemeMode::Dark, "dark"),

@@ -7,7 +7,7 @@
 //! Run in release mode:
 //!
 //! ```sh
-//! cargo test --release -p gpui-neath --test command_bench -- --ignored --nocapture --test-threads=1
+//! cargo test --release -p gpui-component --test command_bench -- --ignored --nocapture --test-threads=1
 //! ```
 
 #[cfg(feature = "gpui-fast")]
@@ -23,7 +23,7 @@ use gpui::{
     AppContext as _, Context, Entity, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
     SharedString, Styled as _, TestAppContext, Window, actions, div, px, size,
 };
-use gpui_neath::{
+use gpui_component::{
     IconName,
     command::{Command, CommandEntry, CommandGroup, CommandItem, CommandState},
 };
@@ -496,7 +496,7 @@ fn bench_parent_redraw_with_child(
 #[ignore = "benchmark; run with --release --ignored --nocapture"]
 fn bench_command_measure_rows(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        gpui_neath::init(cx);
+        gpui_component::init(cx);
         cx.bind_keys([KeyBinding::new("ctrl-k", BenchAction, None)]);
     });
 
