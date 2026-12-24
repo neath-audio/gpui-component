@@ -1119,7 +1119,7 @@ impl PopupMenu {
     /// or on its first item. Menus of commands, such as a context menu, pass
     /// `false`: their checks show toggles rather than a current value. Their
     /// submenus follow when the menu is drawn.
-    pub(crate) fn set_opens_on_checked_item(&mut self, opens_on_checked_item: bool) {
+    pub fn set_opens_on_checked_item(&mut self, opens_on_checked_item: bool) {
         self.opens_on_checked_item = opens_on_checked_item;
     }
 
@@ -1645,13 +1645,13 @@ impl PopupMenu {
             // Square, so the line does not depend on the menu radius.
             PopupMenuItem::Separator => this
                 .presentational()
-                .h(px(2.))
+                .h_auto()
                 .flex_shrink_0()
                 .p_0()
                 .my_1()
                 .mx_neg_1()
                 .rounded_none()
-                .border_b_1()
+                .border_b(px(1.))
                 .border_color(cx.theme().divider)
                 .disabled(true),
             PopupMenuItem::Label(label) => {

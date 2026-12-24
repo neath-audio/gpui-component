@@ -5,7 +5,7 @@ Published package: `gpui-fast` 0.1.24 from crates.io.
 - Upstream repository: https://github.com/longbridge/gpui-fast
 - Published crate SHA-256: `f7124dfc2d1ac20f672de5723b8bbe9d13e25e7c099854c80f9e8f9a86324c69`
 - Changed files: `src/elements/div.rs`, `src/platform.rs`, `src/window.rs`,
-  `src/gpui.rs`, `src/fast/beyond_window/mod.rs`,
+  `src/gpui.rs`, `src/fast/composition.rs`, `src/fast/beyond_window/mod.rs`,
   `src/fast/beyond_window/present.rs`, `src/fast/beyond_window/test_host.rs`
 - Added files: `src/fast/beyond_window/material.rs`
 - License: Apache-2.0 (upstream's); the published license file is kept.
@@ -18,6 +18,14 @@ Neath's GPUI changes, carried from the `gpui-pre` 0.3.15 port:
   self-originated OS drag re-entering the window from a foreign one.
 - **Group drag-over hitboxes** (`elements/div.rs`): a group drag style applies
   to children without their own drag listener; regression test included.
+
+- **Drops and cancelled presses** (`platform.rs`, `window.rs`,
+  `fast/composition.rs`): `PlatformWindow::accept_file_drop` tells Windows that
+  a handler took the files, a file drop ends on the left button only, a drag
+  from another window carries its modifiers in, and `cancel_mouse_press`
+  clears a press the system took over (with `cancel_mouse_capture` for the
+  composed layers) without a click or a drop.
+- **`Window::background_appearance`** in test builds.
 
 Added for the GPUI Fast trial:
 
