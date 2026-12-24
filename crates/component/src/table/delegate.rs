@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use crate::{
-    ActiveTheme as _, Icon, IconName, Size, h_flex,
+    ActiveTheme as _, Icon, IconName, SelectionKey, Size, h_flex,
     menu::PopupMenu,
     table::{Column, ColumnGroup, ColumnSort, TableState, loading::Loading},
 };
@@ -73,6 +73,26 @@ pub trait TableDelegate: Sized + 'static {
         None
     }
 
+    /// Return whether column `col_ix` fills the width the other columns
+    /// leave, such as a trailing path or description.
+    ///
+    /// The table then sets the column's width in place of [`Column::width`]:
+    /// never less than its `min_width`, and with no upper limit, since
+    /// `max_width` only limits a resize. Several such columns share the width
+    /// evenly. A resized column keeps the width it was given until
+    /// [`TableState::refresh`], and a fixed column always keeps its own.
+    ///
+    /// While a column fills, the table leaves out
+    /// [`render_last_empty_col`](Self::render_last_empty_col), so the last
+    /// column ends at the table's edge.
+    ///
+    /// Read together with [`column`](Self::column). To restore a width the
+    /// user chose for such a column, return `false` for it as well as setting
+    /// [`Column::width`]. Returns `false` by default.
+    fn fill_column(&self, col_ix: usize, cx: &App) -> bool {
+        false
+    }
+
     /// Render the table head row.
     fn render_header(
         &mut self,
@@ -134,7 +154,9 @@ pub trait TableDelegate: Sized + 'static {
 
     /// Render the row at the given row and column.
     ///
-    /// Not include the table head row.
+    /// Not include the table head row. Only called for rows below `rows_count`:
+    /// a striped table paints the stripes below the last row itself and never
+    /// asks for them.
     fn render_tr(
         &mut self,
         row_ix: usize,
@@ -227,6 +249,28 @@ pub trait TableDelegate: Sized + 'static {
         (!label.is_empty()).then(|| label.into())
     }
 
+    /// Return a stable identity for the row at the given index, such as a
+    /// database id, so a selection follows its rows through sorting,
+    /// filtering and inserted rows.
+    ///
+    /// Rows filtered out keep their selection and show it again when the
+    /// filter is cleared. Call [`TableState::refresh`] after the rows change.
+    ///
+    /// Return a key for every row or for none: whether the first row has one
+    /// decides how the whole table is stored. Prefer `u64` ids; a key built
+    /// from a position can match another row's position.
+    ///
+    /// A single selection reads the key of its row once, when it selects it, and
+    /// scans the rows for that key after [`TableState::refresh`].
+    ///
+    /// Called once per visible row while painting a multiple selection, so it
+    /// must be O(1) and must not allocate: never `format!` a key here.
+    /// Returns `None` by default, which keeps the selection on row
+    /// positions.
+    fn row_key(&self, row_ix: usize, cx: &App) -> Option<SelectionKey> {
+        None
+    }
+
     /// Move the column at the given `col_ix` so that it ends up at the index `to_ix`.
     ///
     /// e.g.: `let col = self.columns.remove(col_ix); self.columns.insert(to_ix, col);`
@@ -294,7 +338,7 @@ pub trait TableDelegate: Sized + 'static {
     /// so you must check if there is more data to load or lock the loading state.
     fn load_more(&mut self, window: &mut Window, cx: &mut Context<TableState<Self>>) {}
 
-    /// Render the last empty column, default to empty.
+    /// Render the last empty column, default to empty. Only a row of `rows_count` gets one, never a stripe below them.
     fn render_last_empty_col(
         &mut self,
         window: &mut Window,

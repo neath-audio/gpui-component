@@ -340,8 +340,8 @@ fn inline_html_mark(name: &str, attrs: &str) -> Option<TextMark> {
         "a" => {
             let href = inline_html_attr(attrs, "href").filter(|href| !href.is_empty())?;
             TextMark::default().link(LinkMark {
-                url: href.to_string().into(),
-                title: inline_html_attr(attrs, "title").map(|t| t.to_string().into()),
+                url: decode_entities(href).into(),
+                title: inline_html_attr(attrs, "title").map(|title| decode_entities(title).into()),
                 ..Default::default()
             })
         }
@@ -977,6 +977,21 @@ fn push_source_segment(segments: &mut Vec<SourceSegment>, segment: SourceSegment
     }
 }
 
+/// `source` with the character references in it decoded.
+fn decode_entities(source: &str) -> String {
+    let mut decoded = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let (text, len) = decoded_entity(rest).unwrap_or_else(|| ("&".into(), 1));
+        decoded.push_str(&text);
+        rest = &rest[len..];
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
 fn decoded_entity(source: &str) -> Option<(String, usize)> {
     let candidate = source.strip_prefix('&')?;
     let candidate_end = candidate
@@ -989,9 +1004,9 @@ fn decoded_entity(source: &str) -> Option<(String, usize)> {
     let name = &source[1..=semicolon];
     let decoded = if let Some(number) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X"))
     {
-        char::from_u32(u32::from_str_radix(number.strip_suffix(';')?, 16).ok()?)?.to_string()
+        decoded_number(number.strip_suffix(';')?, 16)?
     } else if let Some(number) = name.strip_prefix('#') {
-        char::from_u32(number.strip_suffix(';')?.parse().ok()?)?.to_string()
+        decoded_number(number.strip_suffix(';')?, 10)?
     } else {
         let &(first, second) = html5ever::data::NAMED_ENTITIES.get(name)?;
         let mut decoded = char::from_u32(first)?.to_string();
@@ -1001,6 +1016,22 @@ fn decoded_entity(source: &str) -> Option<(String, usize)> {
         decoded
     };
     Some((decoded, semicolon + 1))
+}
+
+/// A numeric character reference as the parser renders it: a code point that
+/// cannot stand in text (NUL, other C0 and C1 controls, a surrogate, or one past
+/// U+10FFFF) becomes U+FFFD.
+fn decoded_number(number: &str, radix: u32) -> Option<String> {
+    let code = u32::from_str_radix(number, radix).ok()?;
+    let character = char::from_u32(code)
+        .filter(|character| {
+            !matches!(
+                character,
+                '\0'..='\u{08}' | '\u{0B}' | '\u{0E}'..='\u{1F}' | '\u{7F}'..='\u{9F}'
+            )
+        })
+        .unwrap_or(char::REPLACEMENT_CHARACTER);
+    Some(character.to_string())
 }
 
 fn code_source_segments(
@@ -1221,7 +1252,11 @@ fn parse_paragraph(
             });
         }
         Node::ImageReference(raw) => {
-            if let Some(definition) = cx.link_refs.get(raw.identifier.as_str()) {
+            if let Some(definition) = cx
+                .link_refs
+                .as_ref()
+                .and_then(|refs| refs.get(raw.identifier.as_str()))
+            {
                 paragraph.push_image(ImageNode {
                     url: definition.url.clone().into(),
                     title: definition.title.clone(),
@@ -2991,6 +3026,16 @@ mod tests {
     }
 
     #[test]
+    fn selected_source_range_maps_numeric_entities_rendered_as_replacement_characters() {
+        // `&#0;`, `&#xD800;` and `&#x110000;` render as U+FFFD, three bytes long.
+        let source = "a &#0; &#xD800; &#x110000; b";
+        assert_eq!(selected_rendered_range(source, 2..5), Some(2..6));
+        assert_eq!(selected_rendered_range(source, 6..9), Some(7..15));
+        assert_eq!(selected_rendered_range(source, 10..13), Some(16..26));
+        assert_eq!(selected_rendered_range(source, 14..15), Some(27..28));
+    }
+
+    #[test]
     fn selected_source_range_maps_soft_breaks_with_source_prefixes() {
         assert_eq!(selected_rendered_range("a\n   b", 0..1), Some(0..1));
         assert_eq!(selected_rendered_range("a\n   b", 2..3), Some(5..6));
@@ -3811,6 +3856,36 @@ mod tests {
         };
         assert!(bold_at("x") && bold_at("2"), "superscript digit stays bold");
         assert_eq!(script_runs(paragraph, TextScript::Super), ["2"]);
+    }
+
+    /// The attributes of an inline `<a>` hold character references, as the ones
+    /// of block HTML do; one without its semicolon is part of the URL.
+    #[test]
+    fn inline_html_link_attributes_are_decoded() {
+        let source = concat!(
+            r#"<a href="https://example.com/?a=1&amp;b=2&copy=3" title="Q&#38;A">L</a> "#,
+            "[M](https://example.com/?a=1&amp;b=2)"
+        );
+        let mut cx = NodeContext::default();
+        let document = parse(source, &mut cx).unwrap();
+        let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+            panic!()
+        };
+        assert_eq!(
+            links(paragraph),
+            [
+                ("L", "https://example.com/?a=1&b=2&copy=3"),
+                ("M", "https://example.com/?a=1&b=2"),
+            ]
+            .map(|(text, url)| (text.to_string(), url.to_string()))
+        );
+        let titles: Vec<_> = paragraph
+            .children
+            .iter()
+            .flat_map(|node| node.marks.iter())
+            .filter_map(|(_, mark)| mark.link.as_ref()?.title.clone())
+            .collect();
+        assert_eq!(titles, ["Q&A"]);
     }
 
     /// Each linked run of `paragraph` and the URL it links to.

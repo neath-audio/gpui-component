@@ -135,6 +135,9 @@ pub enum DiffHunkSeparator {
     LineInfo,
     /// A thin divider.
     Simple,
+    /// No marker: hunks follow each other directly, for callers that mark
+    /// them in their own content, such as annotations.
+    None,
 }
 
 /// How changed lines are marked beside the code.
@@ -160,6 +163,7 @@ pub struct DiffAnnotation {
     id: ElementId,
     path: SharedString,
     position: Option<DiffLinePosition>,
+    full_width: bool,
 }
 
 impl DiffAnnotation {
@@ -169,6 +173,7 @@ impl DiffAnnotation {
             id: id.into(),
             path: position.path().clone(),
             position: Some(position),
+            full_width: false,
         }
     }
     /// Attaches content beneath the header of the file at `path`.
@@ -177,7 +182,20 @@ impl DiffAnnotation {
             id: id.into(),
             path: path.into(),
             position: None,
+            full_width: false,
         }
+    }
+    /// In split mode, spans both columns beneath the line's row instead of
+    /// only the column of its side, as for content about the change as a
+    /// whole rather than one side. Unified mode and file annotations always
+    /// span the full width.
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
+    }
+    /// Whether [`Self::full_width`] was set.
+    pub fn is_full_width(&self) -> bool {
+        self.full_width
     }
     pub fn id(&self) -> &ElementId {
         &self.id
@@ -609,8 +627,20 @@ fn render_diff(
     state.set_window(window.window_handle().window_id());
     state.ensure_presentation(cx);
     let rem = window.rem_size();
-    let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.);
-    let font_family = cx.theme().mono_font_family.clone();
+    // The caller's `text_size` / `font_family` win over the theme's
+    // monospace font, so a diff of prose can use a proportional face.
+    let font_size = props
+        .style
+        .text
+        .font_size
+        .map(|size| size.to_pixels(rem))
+        .unwrap_or_else(|| rem * (f32::from(cx.theme().mono_font_size) / 16.));
+    let font_family = props
+        .style
+        .text
+        .font_family
+        .clone()
+        .unwrap_or_else(|| cx.theme().mono_font_family.clone());
     let row_height = font_size * 1.6;
     let digits = state
         .files()
@@ -681,6 +711,7 @@ fn render_diff(
         modified_width,
         split_offset,
         font_size,
+        font_family: font_family.clone(),
         row_height,
         gutter_width,
         rem,
@@ -1004,6 +1035,7 @@ struct CodePresentation {
     modified_width: Pixels,
     split_offset: Option<Pixels>,
     font_size: Pixels,
+    font_family: SharedString,
     row_height: Pixels,
     gutter_width: Pixels,
     rem: Pixels,
@@ -1161,12 +1193,22 @@ fn render_row(
             changed,
         } => {
             if code.mode == DiffMode::Split && !code.files[*file].is_single_column() {
-                h_flex()
+                // Full-width cards of either side go beneath both cells.
+                let sides = [
+                    (DiffSide::Original, *original),
+                    (DiffSide::Modified, *modified),
+                ];
+                let row_cards: Vec<AnyElement> = sides
+                    .into_iter()
+                    .filter_map(|(side, ix)| Some((side, ix?)))
+                    .flat_map(|(side, ix)| {
+                        line_annotations(*file, side, ix, Cards::FullWidth, &code, window, cx)
+                    })
+                    .collect();
+                let width = code.column_width + code.modified_width;
+                let cells = h_flex()
                     .items_stretch()
                     .w_full()
-                    .when_some(code.split_offset, |this, offset| {
-                        this.relative().left(offset)
-                    })
                     .child(render_cell(
                         *file,
                         DiffSide::Original,
@@ -1183,10 +1225,17 @@ fn render_row(
                         *modified,
                         *original,
                         *changed,
-                        code,
+                        code.clone(),
                         window,
                         cx,
-                    ))
+                    ));
+                v_flex()
+                    .w_full()
+                    .when_some(code.split_offset, |this, offset| {
+                        this.relative().left(offset)
+                    })
+                    .child(cells)
+                    .children(row_cards.into_iter().map(|card| div().w(width).child(card)))
                     .into_any_element()
             } else {
                 let (side, ix) = match (original, modified) {
@@ -1237,6 +1286,7 @@ fn render_hunk_separator(
                 .into_any_element()
         }
         DiffHunkSeparator::Simple => row.h_1().into_any_element(),
+        DiffHunkSeparator::None => div().into_any_element(),
     }
 }
 
@@ -1638,8 +1688,9 @@ fn file_annotations(
         .cloned()
         .unwrap_or_default();
     // No placement: file cards already sit inside the pinned header bar,
-    // which takes the viewport's width and cancels the offset itself.
-    annotation_elements(&ixs, code, None, window, cx)
+    // which takes the viewport's width and cancels the offset itself. The
+    // bar's bottom border also closes the last card.
+    annotation_elements(&ixs, code, None, code.header_visible, window, cx)
 }
 
 /// The change statistics shown in a file header, or `None` when there is
@@ -1842,6 +1893,7 @@ fn render_unified_cell(
             file,
             side.other(),
             other_ix,
+            Cards::All,
             &code,
             window,
             cx,
@@ -2241,7 +2293,7 @@ fn code_line(
                 this.h(code.row_height).whitespace_nowrap()
             }
         })
-        .font_family(cx.theme().mono_font_family.clone())
+        .font_family(code.font_family.clone())
         .text_size(code.font_size)
         .line_height(code.row_height)
         .when(changed && code.change_background, |this| {
@@ -2321,26 +2373,54 @@ fn line_extras(
                 .into_any_element(),
         );
     }
-    extras.extend(line_annotations(file, side, ix, code, window, cx));
+    // Two columns: full-width cards go beneath the row (`render_row`).
+    let cards = match code.mode == DiffMode::Split && !document.is_single_column() {
+        true => Cards::Column,
+        false => Cards::All,
+    };
+    extras.extend(line_annotations(file, side, ix, cards, code, window, cx));
     extras
+}
+
+/// Which of a line's annotation cards to render.
+#[derive(Clone, Copy, PartialEq)]
+enum Cards {
+    All,
+    /// Those in their side's column (split mode).
+    Column,
+    /// Those spanning both columns ([`DiffAnnotation::full_width`]).
+    FullWidth,
 }
 
 fn line_annotations(
     file: usize,
     side: DiffSide,
     ix: usize,
+    cards: Cards,
     code: &CodePresentation,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let position = code.position(file, side, ix);
-    let ixs = code
+    let mut ixs = code
         .annotations
         .lines
         .get(&position)
         .cloned()
         .unwrap_or_default();
-    annotation_elements(&ixs, code, CardPlacement::resolve(code, cx), window, cx)
+    ixs.retain(|ix| match cards {
+        Cards::All => true,
+        Cards::Column => !code.annotations.items[*ix].full_width,
+        Cards::FullWidth => code.annotations.items[*ix].full_width,
+    });
+    annotation_elements(
+        &ixs,
+        code,
+        CardPlacement::resolve(code, cx),
+        false,
+        window,
+        cx,
+    )
 }
 
 /// Keeps a line's annotation cards in the viewport, as [`HeaderPlacement`]
@@ -2369,18 +2449,25 @@ impl CardPlacement {
     }
 }
 
+/// The annotation cards for `ixs`, stacked. Like the items of an accordion,
+/// each card draws its bottom border and the first also its top one, so
+/// neighbors share one line; the last card leaves its bottom border out when
+/// `closed_below`, as the element around the cards already draws it.
 fn annotation_elements(
     ixs: &[usize],
     code: &CodePresentation,
     placement: Option<CardPlacement>,
+    closed_below: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> Vec<AnyElement> {
     let Some(render) = &code.annotation_content else {
         return Vec::new();
     };
+    let last = ixs.len().saturating_sub(1);
     ixs.iter()
-        .map(|ix| {
+        .enumerate()
+        .map(|(position, ix)| {
             let annotation = &code.annotations.items[*ix];
             div()
                 .id(annotation.id.clone())
@@ -2390,8 +2477,8 @@ fn annotation_elements(
                 })
                 .px_3()
                 .py_3()
-                .border_t_1()
-                .border_b_1()
+                .when(position == 0, |this| this.border_t_1())
+                .when(position != last || !closed_below, |this| this.border_b_1())
                 .border_color(cx.theme().border)
                 .bg(cx.theme().muted.opacity(0.18))
                 .child(render(annotation, window, cx))

@@ -19,6 +19,13 @@ const FOCUS_LINE_GAP: f32 = 0.125;
 /// shadcn/ui spends at each elevation.
 const SURFACE_SHADOW_INK: f32 = 0.1;
 
+/// Corner radius for a surface nested `inset` inside a frame whose corners
+/// have radius `outer`, so the two read as concentric shapes: the band between
+/// them stays even around the corner (design guide: `max(0, outer - gap)`).
+pub(crate) fn concentric_radius(outer: Pixels, inset: Pixels) -> Pixels {
+    (outer - inset).max(px(0.))
+}
+
 /// Resolves the corner-radius part of the same style cascade applied to a surface.
 ///
 /// Material paints outside the child's style pass, so it needs this small projection of the

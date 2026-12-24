@@ -1844,16 +1844,14 @@ impl Theme {
         } else {
             self.light_theme = config.clone();
         }
-        self.highlight_theme = if let Some(style) = &config.highlight {
-            Arc::new(HighlightTheme {
+        self.highlight_theme = match &config.highlight {
+            Some(style) => Arc::new(HighlightTheme {
                 name: config.name.to_string(),
                 appearance: config.mode,
                 style: style.clone(),
-            })
-        } else if config.mode.is_dark() {
-            HighlightTheme::default_dark()
-        } else {
-            HighlightTheme::default_light()
+            }),
+            None if config.mode.is_dark() => HighlightTheme::default_dark(),
+            None => HighlightTheme::default_light(),
         };
 
         let default_colors = if config.mode.is_dark() {

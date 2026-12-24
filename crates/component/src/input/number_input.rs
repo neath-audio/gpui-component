@@ -28,6 +28,7 @@ pub struct NumberInput {
     focus_ring_enabled: bool,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     stepper: bool,
     style: StyleRefinement,
 }
@@ -45,6 +46,7 @@ impl NumberInput {
             focus_ring_enabled: true,
             disabled: false,
             accessibility_label: None,
+            accessibility_id: None,
             stepper: true,
             style: StyleRefinement::default(),
         }
@@ -81,6 +83,12 @@ impl NumberInput {
     /// label. This does not change what is displayed.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
         self
     }
 
@@ -133,6 +141,14 @@ impl Styled for NumberInput {
 
 impl RenderOnce for NumberInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.placeholder.is_empty()
+            && self.state.read(cx).presentation().placeholder() != &self.placeholder
+        {
+            self.state.update(cx, |state, cx| {
+                state.set_placeholder(self.placeholder.clone(), window, cx);
+            });
+        }
+
         let focused = self.state.read(cx).focus_handle(cx).is_focused(window) && !self.disabled;
         let (bg, _) = input_style(self.disabled, cx);
         let border_color = if self.disabled {
@@ -164,6 +180,7 @@ impl RenderOnce for NumberInput {
             .when_some(self.accessibility_label, |this, label| {
                 this.accessibility_label(label)
             })
+            .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .size_full()
             .when(self.stepper, |this| {
                 this.decrement_button(move |this| {
@@ -631,5 +648,39 @@ mod interaction_tests {
             state.read_with(cx, |state, _| state.value().to_string()),
             "5"
         );
+    }
+
+    /// The placeholder of the element is the one the input shows, and leaving
+    /// it out keeps the one of the state.
+    #[gpui::test]
+    fn the_placeholder_reaches_the_input(cx: &mut TestAppContext) {
+        use gpui::AppContext as _;
+
+        struct Placeholders {
+            named: Entity<InputState>,
+            plain: Entity<InputState>,
+        }
+
+        impl Render for Placeholders {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(NumberInput::new(&self.named).placeholder("Enter a number"))
+                    .child(NumberInput::new(&self.plain))
+            }
+        }
+
+        cx.update(crate::init);
+        let (view, mut cx) = cx.add_window_view(|window, cx| Placeholders {
+            named: cx.new(|cx| InputState::new(window, cx)),
+            plain: cx.new(|cx| InputState::new(window, cx).placeholder("From the state")),
+        });
+        draw(&mut cx);
+        cx.update(|_, cx| {
+            let view = view.read(cx);
+            let placeholder =
+                |state: &Entity<InputState>| state.read(cx).presentation().placeholder().clone();
+            assert_eq!(placeholder(&view.named), "Enter a number");
+            assert_eq!(placeholder(&view.plain), "From the state");
+        });
     }
 }

@@ -1,8 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, Div, ElementId, Entity, FocusHandle,
-    Focusable as _, Hsla, Length, Pixels, StyleRefinement, Subscription, Window,
+    AnyElement, App, AppContext as _, Bounds, Context, DefiniteLength, Div, ElementId, Entity,
+    FocusHandle, Focusable as _, Hsla, Length, Pixels, StyleRefinement, Subscription, Window,
     prelude::FluentBuilder as _, px,
 };
 
@@ -13,6 +13,7 @@ use crate::{
     list::{ItemsHeight, ListState},
     popover::DROPDOWN_OFFSET,
     searchable_list::adapter::SearchableListAdapter,
+    sizing::DROPDOWN_LIST_PADDING,
 };
 
 use super::delegate::{SearchableListDelegate, SearchableListItem};
@@ -111,6 +112,8 @@ where
     <D::Item as SearchableListItem>::Value: PartialEq + Clone,
 {
     pub focus_handle: FocusHandle,
+    /// Contains the focus while it is anywhere in the popup. Never focused itself.
+    pub(crate) popup_focus_handle: FocusHandle,
     pub(crate) list: Entity<ListState<SearchableListAdapter<D>>>,
     pub(crate) selection: Vec<(IndexPath, D::Item)>,
     pub(crate) open: bool,
@@ -132,6 +135,7 @@ where
     /// see `List::search_paddings`.
     pub(crate) search_paddings: Option<gpui::Edges<Pixels>>,
     pub(crate) highlight_matches: bool,
+    pub(crate) variable_item_height: bool,
     pub(crate) menu_width: Length,
     pub(crate) menu_max_h: Length,
     pub(crate) menu_bg: Option<Hsla>,
@@ -215,6 +219,7 @@ where
 
         Self {
             focus_handle,
+            popup_focus_handle: cx.focus_handle(),
             list,
             selection,
             open: false,
@@ -228,6 +233,7 @@ where
             search_text_size: None,
             search_paddings: None,
             highlight_matches: false,
+            variable_item_height: false,
             menu_width: Length::Auto,
             menu_border: None,
             menu_accent: None,
@@ -283,6 +289,20 @@ where
                 list.set_query("", window, cx);
             }
         });
+    }
+
+    /// The width to measure each item at, or `None` to size every item like the
+    /// first. A relative menu width is not known before layout, so items are
+    /// measured at the trigger's width.
+    pub(crate) fn variable_item_width(&self, window: &Window) -> Option<Pixels> {
+        if !self.variable_item_height {
+            return None;
+        }
+        let menu_width = match self.menu_width {
+            Length::Definite(DefiniteLength::Absolute(width)) => width.to_pixels(window.rem_size()),
+            _ => self.bounds.size.width,
+        };
+        Some((menu_width - DROPDOWN_LIST_PADDING * 2.).max(px(0.)))
     }
 
     // MARK: Mutation (no cx — callers emit events and notify)
@@ -355,6 +375,7 @@ where
         let snapshot = self.selection.clone();
         self.list.update(cx, |l, _| {
             l.delegate_mut().update_selection_snapshot(snapshot);
+            l.invalidate_item_heights();
         });
     }
 
@@ -389,6 +410,7 @@ where
             list.set_selected_index(cursor, window, cx);
             list.delegate_mut()
                 .update_selection_snapshot(selection.clone());
+            list.invalidate_item_heights();
             cx.notify();
         });
         self.selection = selection;

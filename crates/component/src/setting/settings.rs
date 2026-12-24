@@ -446,7 +446,8 @@ impl Settings {
                         .child(
                             Input::new(&search_input)
                                 .with_size(size)
-                                .prefix(IconName::Search),
+                                .prefix(IconName::Search)
+                                .cleanable(true),
                         ),
                 )
             })

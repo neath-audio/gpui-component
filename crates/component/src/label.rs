@@ -6,7 +6,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder,
 };
 
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, SelectableText};
 use gpui_base::{TestSupportExt as _, TestTextExt as _};
 
 use crate::{ActiveTheme, Sizable, Size, StyledExt};
@@ -71,6 +71,7 @@ pub struct Label {
     label: SharedString,
     secondary: Option<SharedString>,
     masked: bool,
+    selectable: bool,
     highlights_text: Option<HighlightsMatch>,
 }
 
@@ -89,6 +90,7 @@ impl Label {
             label,
             secondary: None,
             masked: false,
+            selectable: false,
             highlights_text: None,
         }
     }
@@ -117,6 +119,14 @@ impl Label {
     /// Set whether to mask the label text.
     pub fn masked(mut self, masked: bool) -> Self {
         self.masked = masked;
+        self
+    }
+
+    /// Allow this label to join window text selection, including across selectable `TextView`s.
+    ///
+    /// Defaults to `false`. Masked and empty labels never participate.
+    pub fn selectable(mut self, selectable: bool) -> Self {
+        self.selectable = selectable;
         self
     }
 
@@ -247,6 +257,17 @@ impl RenderOnce for Label {
         // Plain text is not in the accessibility tree, so the label carries
         // it. A masked label keeps its text out of the tree.
         let accessible_text = (!self.masked && !text.is_empty()).then(|| text.clone());
+        let text_element = if self.selectable && accessible_text.is_some() {
+            // The label's parent id namespaces the retained selection for this text run.
+            SelectableText::new("selection", &text)
+                .in_paint_order()
+                .highlights(highlights.into_iter().flatten())
+                .into_any_element()
+        } else {
+            StyledText::new(&text)
+                .when_some(highlights, |this, hl| this.with_highlights(hl))
+                .into_any_element()
+        };
 
         div()
             .id(self.id)
@@ -263,9 +284,7 @@ impl RenderOnce for Label {
                 this.text_start(cx)
             })
             .refine_style(&self.style)
-            .child(
-                StyledText::new(&text).when_some(highlights, |this, hl| this.with_highlights(hl)),
-            )
+            .child(text_element)
             .test_text(text)
     }
 }

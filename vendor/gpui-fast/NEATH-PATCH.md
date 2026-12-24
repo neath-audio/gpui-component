@@ -1,9 +1,9 @@
 # gpui-fast Neath patch
 
-Published package: `gpui-fast` 0.1.23 from crates.io.
+Published package: `gpui-fast` 0.1.24 from crates.io.
 
 - Upstream repository: https://github.com/longbridge/gpui-fast
-- Published crate SHA-256: `40c4466236cb0d02818afc625222bf6189ae9b4e8013c57c6df3cadaab304d39`
+- Published crate SHA-256: `f7124dfc2d1ac20f672de5723b8bbe9d13e25e7c099854c80f9e8f9a86324c69`
 - Changed files: `src/elements/div.rs`, `src/platform.rs`, `src/window.rs`,
   `src/gpui.rs`, `src/fast/beyond_window/mod.rs`,
   `src/fast/beyond_window/present.rs`, `src/fast/beyond_window/test_host.rs`

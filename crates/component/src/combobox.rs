@@ -21,6 +21,7 @@ use crate::{
     searchable_list::{
         SearchableListAdapter, SearchableListChange, SearchableListDelegate, SearchableListItem,
         SearchableListState,
+        keyboard::{LeaveMenu, LeaveMenuPrev, focus_to_leave},
         state::{MenuSide, menu_popup},
     },
     sizing::DROPDOWN_LIST_PADDING,
@@ -86,6 +87,7 @@ struct ComboboxOptions {
     placeholder: Option<SharedString>,
     search_placeholder: Option<SharedString>,
     highlight_matches: bool,
+    variable_item_height: bool,
     menu_width: Length,
     menu_max_h: Length,
     disabled: bool,
@@ -107,6 +109,7 @@ impl Default for ComboboxOptions {
             placeholder: None,
             search_placeholder: None,
             highlight_matches: false,
+            variable_item_height: false,
             menu_width: Length::Auto,
             menu_max_h: rems(20.).into(),
             disabled: false,
@@ -244,6 +247,7 @@ where
                             list_state
                                 .delegate_mut()
                                 .update_selection_snapshot(new_selection.clone());
+                            list_state.invalidate_item_heights();
 
                             if should_close {
                                 list_state
@@ -534,8 +538,12 @@ where
             return;
         }
 
+        if self.state.open {
+            cx.emit(ComboboxEvent::Confirm(self.selected_values()));
+        }
         self.set_open(false, cx);
-        cx.notify();
+        // GPUI reports a blur while it draws, when a notify schedules no frame.
+        cx.defer_in(window, |_, _, cx| cx.notify());
     }
 
     fn toggle_menu(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -551,6 +559,28 @@ where
         }
 
         cx.notify();
+    }
+
+    /// Close the menu for Tab or Shift-Tab, which then move on from the trigger.
+    fn leave_menu(
+        &mut self,
+        advance: fn(&mut Window, &mut App),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.open {
+            cx.emit(ComboboxEvent::Confirm(self.selected_values()));
+            self.set_open(false, cx);
+            focus_to_leave(
+                &self.state.focus_handle,
+                &self.state.popup_focus_handle,
+                advance,
+                window,
+                cx,
+            );
+        }
+
+        cx.propagate();
     }
 
     /// Close the menu when a press lands outside the popup.
@@ -577,7 +607,10 @@ where
             // Deferred: `set_open` may run inside a list update.
             let list = self.state.list.downgrade();
             cx.defer(move |cx| {
-                _ = list.update(cx, |list, _| list.reset_held_items_height());
+                _ = list.update(cx, |list, _| {
+                    list.reset_held_items_height();
+                    list.invalidate_item_heights();
+                });
             });
         }
         self.state.open = open;
@@ -659,6 +692,7 @@ where
             list.set_searchable(searchable, cx);
             list.delegate_mut().size = self.state.size;
             list.delegate_mut().highlight_matches = self.state.highlight_matches;
+            list.delegate_mut().variable_item_height = self.state.variable_item_height;
             list.delegate_mut().check_icon = self.check_icon.clone();
         });
 
@@ -738,6 +772,12 @@ where
         } else {
             div()
                 .relative()
+                .on_action(cx.listener(|this, _: &LeaveMenu, window, cx| {
+                    this.leave_menu(Window::focus_next, window, cx)
+                }))
+                .on_action(cx.listener(|this, _: &LeaveMenuPrev, window, cx| {
+                    this.leave_menu(Window::focus_prev, window, cx)
+                }))
                 .on_prepaint({
                     let state = cx.entity();
                     move |bounds, _, cx| state.update(cx, |r, _| r.state.bounds = bounds)
@@ -766,24 +806,28 @@ where
             .relative()
             .child(trigger)
             .when(self.state.open, |this| {
+                // Has no height, so a click in the popup does not focus it.
                 this.child(
-                    deferred(render_popup_shell(
-                        ("combobox-popup", cx.entity_id()),
-                        &self.state.list,
-                        self.state.menu_width,
-                        self.state.search_placeholder.clone(),
-                        self.state.search_text_size,
-                        self.state.search_paddings,
-                        self.state.size,
-                        self.state.menu_max_h,
-                        &self.state.menu_side,
-                        bounds,
-                        footer_el,
-                        dismiss_handler,
-                        cx,
-                    ))
-                    .with_priority(gpui_base::POPUP_PRIORITY)
-                    .extend_beyond_window(cx),
+                    div().track_focus(&self.state.popup_focus_handle).child(
+                        deferred(render_popup_shell(
+                            ("combobox-popup", cx.entity_id()),
+                            &self.state.list,
+                            self.state.menu_width,
+                            self.state.search_placeholder.clone(),
+                            self.state.search_text_size,
+                            self.state.search_paddings,
+                            self.state.size,
+                            self.state.menu_max_h,
+                            &self.state.menu_side,
+                            self.state.variable_item_width(window),
+                            bounds,
+                            footer_el,
+                            dismiss_handler,
+                            cx,
+                        ))
+                        .with_priority(gpui_base::layer_priority(gpui_base::POPUP_PRIORITY))
+                        .extend_beyond_window(cx),
+                    ),
                 )
             })
     }
@@ -890,6 +934,16 @@ where
     /// `list_highlight_foreground` color.
     pub fn highlight_matches(mut self, highlight: bool) -> Self {
         self.options.highlight_matches = highlight;
+        self
+    }
+
+    /// Sizes each item to its own content instead of the first item's height, default is `false`.
+    ///
+    /// Text that does not fit the menu's width then wraps instead of being truncated.
+    /// In a long list the items out of view are measured over the next frames.
+    /// It needs a [`Self::menu_width`] that is automatic or absolute, not relative.
+    pub fn variable_item_height(mut self, variable: bool) -> Self {
+        self.options.variable_item_height = variable;
         self
     }
 
@@ -1025,6 +1079,7 @@ where
             this.state.search_text_size = opts.search_text_size;
             this.state.search_paddings = opts.search_paddings;
             this.state.highlight_matches = opts.highlight_matches;
+            this.state.variable_item_height = opts.variable_item_height;
             this.state.menu_width = opts.menu_width;
             this.state.menu_max_h = opts.menu_max_h;
             this.state.disabled = opts.disabled;
@@ -1149,6 +1204,7 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
     size: Size,
     menu_max_h: Length,
     menu_side: &MenuSide,
+    variable_item_width: Option<Pixels>,
     bounds: Bounds<Pixels>,
     footer_el: Option<AnyElement>,
     dismiss_handler: Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
@@ -1180,6 +1236,7 @@ fn render_popup_shell<D: SearchableListDelegate + 'static>(
                     .with_size(size)
                     .max_h(menu_side.items_max_h(menu_max_h))
                     .hold_items_height(menu_side.is_above())
+                    .variable_item_width(variable_item_width)
                     .paddings(Edges::all(DROPDOWN_LIST_PADDING)),
             )
             .when(has_footer, |this| {
@@ -2081,6 +2138,123 @@ mod tests {
                 "dismissing from outside the trigger emits Confirm",
             );
         });
+    }
+
+    /// Moving the focus away closes the popup, and closing confirms.
+    #[gpui::test]
+    fn test_combo_box_confirms_when_it_closes_on_blur(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let cx = cx.add_empty_window();
+        let state = cx.update(|window, cx| {
+            let items = SearchableVec::new(vec!["React", "Vue", "Angular"]);
+            cx.new(|cx| {
+                ComboboxState::new(items, vec![IndexPath::new(1)], window, cx).multiple(true)
+            })
+        });
+        let confirmed = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscription = cx.update(|_, cx| {
+            let confirmed = confirmed.clone();
+            cx.subscribe(
+                &state,
+                move |_, event: &ComboboxEvent<SearchableVec<&'static str>>, _| {
+                    if let ComboboxEvent::Confirm(values) = event {
+                        confirmed.borrow_mut().push(values.clone());
+                    }
+                },
+            )
+        });
+
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_open(true, cx);
+                state.on_blur(window, cx);
+                assert!(!state.state.open);
+            });
+        });
+        assert_eq!(*confirmed.borrow(), [vec!["Vue"]]);
+
+        // Leaving a closed combobox closes nothing.
+        cx.update(|window, cx| state.update(cx, |state, cx| state.on_blur(window, cx)));
+        assert_eq!(confirmed.borrow().len(), 1);
+    }
+
+    use gpui::{AnyElement, App};
+
+    /// An option that grows by a line while it is checked.
+    struct GrowingDelegate(SearchableVec<&'static str>);
+
+    impl SearchableListDelegate for GrowingDelegate {
+        type Item = &'static str;
+
+        fn items_count(&self, section: usize) -> usize {
+            self.0.items_count(section)
+        }
+
+        fn item(&self, ix: IndexPath) -> Option<&Self::Item> {
+            self.0.item(ix)
+        }
+
+        fn position<V>(&self, value: &V) -> Option<IndexPath>
+        where
+            Self::Item: SearchableListItem<Value = V>,
+            V: PartialEq,
+        {
+            self.0.position(value)
+        }
+
+        fn render_item(
+            &self,
+            _: IndexPath,
+            _: &Self::Item,
+            checked: bool,
+            _: &mut Window,
+            _: &mut App,
+        ) -> Option<AnyElement> {
+            Some(
+                div()
+                    .h(px(if checked { 40. } else { 20. }))
+                    .into_any_element(),
+            )
+        }
+    }
+
+    struct GrowingProbe(Entity<ComboboxState<GrowingDelegate>>);
+
+    impl Render for GrowingProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(200.))
+                .child(Combobox::new(&self.0).variable_item_height(true))
+        }
+    }
+
+    #[gpui::test]
+    fn variable_item_height_follows_the_selection(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let items = GrowingDelegate(SearchableVec::new(vec!["React", "Vue", "Svelte"]));
+            GrowingProbe(cx.new(|cx| {
+                ComboboxState::new(items, vec![IndexPath::new(1)], window, cx).multiple(true)
+            }))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        state.update(cx, |state, cx| state.set_open(true, cx));
+
+        for (row, expected) in [(None, [26., 46., 26.]), (Some(2), [26., 46., 46.])] {
+            if let Some(row) = row {
+                cx.update(|window, cx| {
+                    state.update(cx, |state, cx| {
+                        state.handle_item_select(IndexPath::new(row), window, cx)
+                    });
+                });
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let heights = state.read_with(cx, |state, cx| {
+                state.state.list.read(cx).item_heights_for_test()
+            });
+            assert_eq!(heights, expected);
+        }
     }
 
     // Suppress unused import warning for SearchableListState in test module.

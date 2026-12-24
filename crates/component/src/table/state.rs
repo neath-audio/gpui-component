@@ -1,15 +1,18 @@
-use gpui_base::TestSupportExt as _;
+use gpui_base::{SelectionEvents, SelectionModel, SelectionSource, TestSupportExt as _};
 use std::{ops::Range, time::Duration};
 
 use crate::{
-    ActiveTheme, ElementExt, Icon, IconName, StyleSized as _, StyledExt, VirtualListScrollHandle,
+    ActiveTheme, ElementExt, Icon, IconName, SelectionKey, StyleSized as _, StyledExt,
+    VirtualListScrollHandle,
     actions::{
-        Cancel, SelectDown, SelectFirst, SelectLast, SelectNextColumn, SelectPageDown,
-        SelectPageUp, SelectPrevColumn, SelectUp,
+        Cancel, ExtendSelectionDown, ExtendSelectionPageDown, ExtendSelectionPageUp,
+        ExtendSelectionToFirst, ExtendSelectionToLast, ExtendSelectionUp, SelectDown, SelectFirst,
+        SelectLast, SelectNextColumn, SelectPageDown, SelectPageUp, SelectPrevColumn, SelectUp,
     },
     global_state::UiGlobalState,
     h_flex,
-    menu::{ContextMenuExt, PopupMenu},
+    input::SelectAll,
+    menu::{ContextMenuExt, KeyboardTrigger, PopupMenu, ShowContextMenu, open_at_position},
     scroll::{ScrollableMask, Scrollbar},
     v_flex,
 };
@@ -24,7 +27,11 @@ use gpui::{
 use rust_i18n::t;
 use smallvec::SmallVec;
 
+use super::stripe_fill::StripeFill;
 use super::*;
+
+/// How far in from the body's start edge the row menu of [`ShowContextMenu`] opens.
+const ROW_MENU_INSET: Pixels = px(32.);
 
 /// Grab room on each side of a resize handle's hairline, so the divider can be
 /// caught without pixel-hunting. Both halves of the band are this wide, so
@@ -343,6 +350,43 @@ fn visible_scrollable_col_range(
     first..last.max(first)
 }
 
+/// The rows of a table, in display order, as rows of a [`SelectionModel`].
+struct TableRows<'a, D> {
+    delegate: &'a D,
+    count: usize,
+    cx: &'a App,
+}
+
+impl<'a, D: TableDelegate> TableRows<'a, D> {
+    fn new(delegate: &'a D, cx: &'a App) -> Self {
+        Self {
+            delegate,
+            count: delegate.rows_count(cx),
+            cx,
+        }
+    }
+}
+
+impl<D: TableDelegate> SelectionSource for TableRows<'_, D> {
+    fn row_count(&self) -> usize {
+        self.count
+    }
+
+    fn row_key(&self, row: usize) -> Option<SelectionKey> {
+        self.delegate.row_key(row, self.cx)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct HeaderCell {
+    pub label: SharedString,
+    pub width: Pixels,
+    col_span: usize,
+    is_leaf: bool,
+    leaf_col_ix: Option<usize>,
+    start_leaf_col_ix: usize,
+}
+
 /// The state for [`DataTable`].
 ///
 /// # Selection Modes
@@ -392,16 +436,6 @@ fn visible_scrollable_col_range(
 ///     }
 /// });
 /// ```
-#[derive(Clone)]
-pub(crate) struct HeaderCell {
-    pub label: SharedString,
-    pub width: Pixels,
-    col_span: usize,
-    is_leaf: bool,
-    leaf_col_ix: Option<usize>,
-    start_leaf_col_ix: usize,
-}
-
 pub struct TableState<D: TableDelegate> {
     focus_handle: FocusHandle,
     delegate: D,
@@ -473,9 +507,22 @@ pub struct TableState<D: TableDelegate> {
     pub vertical_scroll_handle: UniformListScrollHandle,
     pub horizontal_scroll_handle: VirtualListScrollHandle,
 
+    /// The selected row, or with [`Self::multiple`] the lead row the
+    /// keyboard moves from, selected or not.
     selected_row: Option<usize>,
+    /// The key of `selected_row` in single selection, to find the row again after the rows change.
+    selected_row_key: Option<SelectionKey>,
+    /// The selected rows; used only with [`Self::multiple`].
+    selection: SelectionModel,
+    /// The row count `selection` last saw, to tell it when rows change.
+    selection_rows_count: usize,
+    selection_events: Entity<SelectionEvents>,
     selection_mode: SelectionMode,
     right_clicked_row: Option<usize>,
+    /// Where the row menu was painted last frame, for [`ShowContextMenu`] to open it at a row.
+    row_menu: KeyboardTrigger,
+    /// The row [`ShowContextMenu`] asked for; `right_clicked_row` would leave its highlight behind a keyboard menu.
+    row_menu_row: Option<usize>,
     right_clicked_cell: Option<(usize, usize)>,
     selected_col: Option<usize>,
     selected_cell: Option<(usize, usize)>,
@@ -504,6 +551,9 @@ pub struct TableState<D: TableDelegate> {
     /// the scrollable list renders or, with frozen rows, when the header
     /// prepaints. The first prepainted body row then fills it.
     visible_body_cols: Option<VisibleBodyCols>,
+    /// The width of the scrollable columns' viewport that `fill` columns were
+    /// last fitted to.
+    fill_viewport_width: Pixels,
 
     _measure: Vec<Duration>,
     _load_more_task: Task<()>,
@@ -528,7 +578,13 @@ where
             vertical_scroll_handle: UniformListScrollHandle::new(),
             selection_mode: SelectionMode::Row,
             selected_row: None,
+            selected_row_key: None,
+            selection: SelectionModel::new(),
+            selection_rows_count: 0,
+            selection_events: cx.new(|_| SelectionEvents::new()),
             right_clicked_row: None,
+            row_menu: KeyboardTrigger::default(),
+            row_menu_row: None,
             right_clicked_cell: None,
             selected_col: None,
             selected_cell: None,
@@ -542,6 +598,7 @@ where
             visible_range: TableVisibleRange::default(),
             pending_scroll_to_col: None,
             visible_body_cols: None,
+            fill_viewport_width: px(0.),
             loop_selection: true,
             col_selectable: true,
             row_selectable: true,
@@ -559,6 +616,14 @@ where
 
         this.prepare_col_groups(cx);
         this
+    }
+
+    /// Returns the entity that emits [`SelectionChange`] when the multiple
+    /// row selection changes; read it with [`Self::selected_rows`].
+    ///
+    /// [`SelectionChange`]: gpui_base::SelectionChange
+    pub fn selection_events(&self) -> &Entity<SelectionEvents> {
+        &self.selection_events
     }
 
     /// Returns a reference to the delegate.
@@ -618,6 +683,334 @@ where
     pub fn row_selectable(mut self, row_selectable: bool) -> Self {
         self.row_selectable = row_selectable;
         self
+    }
+
+    /// Allows more than one selected row, default is `false`. Columns and
+    /// cells stay single-selection.
+    ///
+    /// A secondary-click (⌘ on macOS, Ctrl elsewhere) adds or removes a row,
+    /// Shift-click and Shift with the arrow, Home, End and Page keys select a
+    /// range, ⌘A / Ctrl+A selects every row, and Escape clears the
+    /// selection. [`Self::select_on_modifier_click`] is ignored.
+    ///
+    /// Implement [`TableDelegate::row_key`] to keep the selection on its rows
+    /// when they are sorted or filtered.
+    pub fn multiple(mut self, multiple: bool) -> Self {
+        self.selection.set_multiple(multiple);
+        self
+    }
+
+    pub(super) fn is_multiple(&self) -> bool {
+        self.selection.is_multiple()
+    }
+
+    /// The selected rows in display order.
+    ///
+    /// O(rows) with [`TableDelegate::row_key`] or after selecting all; use
+    /// [`Self::selected_row_count`] or [`Self::is_row_selected`] when a count
+    /// or a membership test is enough.
+    pub fn selected_rows(&self, cx: &App) -> Vec<usize> {
+        if !self.is_multiple() {
+            return self.selected_row().into_iter().collect();
+        }
+        if !self.selection_mode.is_row() {
+            return Vec::new();
+        }
+        self.selection
+            .selected_rows(&TableRows::new(&self.delegate, cx))
+    }
+
+    /// Replaces the selected rows; the first becomes the anchor of the next
+    /// Shift range and the last the lead. Without [`Self::multiple`] only
+    /// the last row is selected.
+    ///
+    /// Like [`Self::set_selected_row`], this does not scroll.
+    pub fn set_selected_rows(
+        &mut self,
+        rows: impl IntoIterator<Item = usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let rows_count = self.delegate.rows_count(cx);
+        let rows = rows.into_iter().filter(|row_ix| *row_ix < rows_count);
+        if !self.is_multiple() {
+            match rows.last() {
+                Some(row_ix) => self.set_selected_row(row_ix, cx),
+                None => self.clear_selection(cx),
+            }
+            return;
+        }
+        let changed = self.update_selection(cx, |selection, table_rows| {
+            selection.select_rows(rows, table_rows)
+        });
+        let mode_changed = !self.selection_mode.is_row();
+        self.selection_mode = SelectionMode::Row;
+        self.sync_lead(cx);
+        if let Some(row_ix) = self.selected_row() {
+            cx.emit(TableEvent::SelectRow(row_ix));
+        }
+        self.selection_changed(changed, mode_changed, cx);
+    }
+
+    /// Whether the row at `row_ix` is selected, in O(1).
+    ///
+    /// Use it to target a context menu: when the right-clicked row is
+    /// selected, act on every selected row; otherwise on that row alone.
+    pub fn is_row_selected(&self, row_ix: usize, cx: &App) -> bool {
+        if !self.is_multiple() {
+            return self.selected_row() == Some(row_ix);
+        }
+        self.selection_mode.is_row()
+            && self
+                .selection
+                .is_row_selected(row_ix, || self.delegate.row_key(row_ix, cx))
+    }
+
+    /// The number of selected rows, always `selected_rows(cx).len()`.
+    ///
+    /// O(1), also after selecting all. With [`TableDelegate::row_key`], the
+    /// first call after [`Self::refresh`] reads every row key once. Rows
+    /// filtered out are not counted, though they stay selected.
+    pub fn selected_row_count(&self, cx: &App) -> usize {
+        if !self.is_multiple() {
+            return usize::from(self.selected_row().is_some());
+        }
+        if self.selection_mode.is_row() {
+            self.selection
+                .selected_count(&TableRows::new(&self.delegate, cx))
+        } else {
+            0
+        }
+    }
+
+    /// Runs `change` on the multiple selection with the current rows,
+    /// telling the selection first when the rows changed. Returns whether
+    /// the selection, anchor or lead changed.
+    fn update_selection(
+        &mut self,
+        cx: &App,
+        change: impl FnOnce(&mut SelectionModel, &TableRows<'_, D>) -> bool,
+    ) -> bool {
+        let rows = TableRows::new(&self.delegate, cx);
+        let mut changed = false;
+        if rows.count != self.selection_rows_count {
+            self.selection_rows_count = rows.count;
+            changed |= self.selection.invalidate_rows(rows.count);
+        }
+        if rows.count > 0 {
+            let keyed = self.delegate.row_key(0, cx).is_some();
+            if keyed != self.selection.is_keyed() {
+                changed |= self.selection.set_keyed(keyed, &rows);
+            }
+        }
+        changed | change(&mut self.selection, &rows)
+    }
+
+    /// Takes the lead row from the multiple selection, finding it again by
+    /// key after the rows changed.
+    fn sync_lead(&mut self, cx: &App) {
+        self.selected_row = self.selection.lead_row(&TableRows::new(&self.delegate, cx));
+    }
+
+    /// Tells the multiple selection that the rows were sorted, filtered,
+    /// added or removed.
+    fn rows_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.is_multiple() {
+            self.follow_selected_row_key(cx);
+            return;
+        }
+        let rows_count = self.delegate.rows_count(cx);
+        self.selection_rows_count = rows_count;
+        let changed = self.selection.invalidate_rows(rows_count);
+        self.sync_lead(cx);
+        if changed {
+            self.selection_events
+                .update(cx, SelectionEvents::emit_change);
+        }
+    }
+
+    /// Silent on purpose: the user's selection did not change; a row that is gone stays hidden until its key returns.
+    fn follow_selected_row_key(&mut self, cx: &App) {
+        let Some(key) = self
+            .selected_row_key
+            .as_ref()
+            .filter(|_| self.selection_mode.is_row())
+        else {
+            return;
+        };
+        let rows = TableRows::new(&self.delegate, cx);
+        let at = |row: usize| rows.row_key(row).as_ref() == Some(key);
+        self.selected_row = self
+            .selected_row
+            .filter(|&row| row < rows.count && at(row))
+            .or_else(|| (0..rows.count).find(|&row| at(row)));
+    }
+
+    fn selection_changed(&mut self, changed: bool, repaint: bool, cx: &mut Context<Self>) {
+        if changed {
+            self.selection_events
+                .update(cx, SelectionEvents::emit_change);
+        }
+        if changed || repaint {
+            cx.notify();
+        }
+    }
+
+    /// Changes the multiple selection and moves the lead to `row_ix`, as a
+    /// click or a key does.
+    fn change_selection(
+        &mut self,
+        row_ix: usize,
+        scroll: bool,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut SelectionModel, &TableRows<'_, D>) -> bool,
+    ) {
+        let is_down = self.selected_row.is_none_or(|lead| row_ix > lead);
+        let changed = self.update_selection(cx, change);
+        let mode_changed = !self.selection_mode.is_row();
+        self.selection_mode = SelectionMode::Row;
+        self.selected_row = Some(row_ix);
+        let right_clicked = self.right_clicked_row.take().is_some();
+        if scroll {
+            self.scroll_body_to_row(
+                row_ix,
+                if is_down {
+                    ScrollStrategy::Bottom
+                } else {
+                    ScrollStrategy::Top
+                },
+                cx,
+            );
+        }
+        cx.emit(TableEvent::SelectRow(row_ix));
+        cx.emit(TableEvent::RightClickedRow(None));
+        self.selection_changed(changed, mode_changed || right_clicked, cx);
+    }
+
+    /// Empties a multiple selection, as selecting a column or a cell does.
+    fn clear_rows(&mut self, cx: &mut Context<Self>) {
+        if self.is_multiple() && self.selection.clear(&TableRows::new(&self.delegate, cx)) {
+            self.selection_events
+                .update(cx, SelectionEvents::emit_change);
+        }
+    }
+
+    /// A click on a row or its header cell.
+    fn click_row(&mut self, e: &ClickEvent, row_ix: usize, cx: &mut Context<Self>) {
+        if !self.is_multiple() {
+            if self.selects_row_on_click(e, cx) {
+                self.select_row(row_ix, true, cx);
+            }
+            return;
+        }
+        let modifiers = e.modifiers();
+        let secondary = modifiers.secondary(cx);
+        self.change_selection(row_ix, true, cx, |selection, rows| {
+            if modifiers.shift {
+                selection.extend_to(row_ix, secondary, rows)
+            } else if secondary {
+                selection.toggle(row_ix, rows)
+            } else {
+                selection.select_only(row_ix, rows)
+            }
+        });
+    }
+
+    /// Moves the lead of a multiple row selection to the row `target` picks
+    /// from the lead and the row count, selecting the range from the anchor.
+    fn extend_selection(
+        &mut self,
+        cx: &mut Context<Self>,
+        target: impl FnOnce(&Self, usize, usize, &App) -> usize,
+    ) {
+        if !self.row_selectable || !self.selection_mode.is_row() {
+            return;
+        }
+        let rows_count = self.delegate.rows_count(cx);
+        if rows_count == 0 {
+            return;
+        }
+        self.sync_lead(cx);
+        let row_ix = match self.selected_row {
+            Some(lead) => target(self, lead.min(rows_count - 1), rows_count, cx),
+            None => 0,
+        };
+        self.change_selection(row_ix, true, cx, |selection, rows| {
+            selection.extend_to(row_ix, false, rows)
+        });
+    }
+
+    pub(super) fn action_extend_up(
+        &mut self,
+        _: &ExtendSelectionUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |_, lead, _, _| lead.saturating_sub(1));
+    }
+
+    pub(super) fn action_extend_down(
+        &mut self,
+        _: &ExtendSelectionDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |_, lead, rows_count, _| (lead + 1).min(rows_count - 1));
+    }
+
+    pub(super) fn action_extend_to_first(
+        &mut self,
+        _: &ExtendSelectionToFirst,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |_, _, _, _| 0);
+    }
+
+    pub(super) fn action_extend_to_last(
+        &mut self,
+        _: &ExtendSelectionToLast,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |_, _, rows_count, _| rows_count - 1);
+    }
+
+    pub(super) fn action_extend_page_up(
+        &mut self,
+        _: &ExtendSelectionPageUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |this, lead, _, cx| {
+            lead.saturating_sub(this.page_item_count(cx))
+        });
+    }
+
+    pub(super) fn action_extend_page_down(
+        &mut self,
+        _: &ExtendSelectionPageDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.extend_selection(cx, |this, lead, rows_count, cx| {
+            (lead + this.page_item_count(cx)).min(rows_count - 1)
+        });
+    }
+
+    pub(super) fn action_select_all(
+        &mut self,
+        _: &SelectAll,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.row_selectable {
+            cx.propagate();
+            return;
+        }
+        let changed = self.update_selection(cx, |selection, rows| selection.select_all(rows));
+        let mode_changed = !self.selection_mode.is_row();
+        self.selection_mode = SelectionMode::Row;
+        self.selection_changed(changed, mode_changed, cx);
     }
 
     /// Set whether a row click with the secondary modifier or Shift held
@@ -725,6 +1118,7 @@ where
     /// When we update columns or rows, we need to refresh the table.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.prepare_col_groups(cx);
+        self.rows_changed(cx);
     }
 
     /// Scroll to the row at the given index.
@@ -824,8 +1218,18 @@ where
     ///
     /// `Some` only when a row itself is selected; a selected cell does not
     /// count, see [`TableState::selection`].
+    ///
+    /// With [`Self::multiple`], the lead row while it is selected; see
+    /// [`Self::selected_rows`] for every selected row.
     pub fn selected_row(&self) -> Option<usize> {
-        self.selected_row.filter(|_| self.selection_mode.is_row())
+        self.selected_row.filter(|_| {
+            self.selection_mode.is_row()
+                && (!self.is_multiple()
+                    || self
+                        .selection
+                        .lead()
+                        .is_some_and(|lead| self.selection.contains(lead)))
+        })
     }
 
     /// Sets the selected row to the given index.
@@ -844,6 +1248,12 @@ where
     /// relied on [`TableState::set_selected_row`] scrolling before upstream's
     /// #4046.
     pub fn select_row(&mut self, row_ix: usize, scroll: bool, cx: &mut Context<Self>) {
+        if self.is_multiple() {
+            self.change_selection(row_ix, scroll, cx, |selection, rows| {
+                selection.select_only(row_ix, rows)
+            });
+            return;
+        }
         let is_down = match self.selected_row {
             Some(selected_row) => row_ix > selected_row,
             None => true,
@@ -852,6 +1262,9 @@ where
         self.selection_mode = SelectionMode::Row;
         self.right_clicked_row = None;
         self.selected_row = Some(row_ix);
+        self.selected_row_key = (row_ix < self.delegate.rows_count(cx))
+            .then(|| self.delegate.row_key(row_ix, cx))
+            .flatten();
         if scroll {
             self.scroll_body_to_row(
                 row_ix,
@@ -876,6 +1289,69 @@ where
     /// Returns the cell that has been right clicked, as `(row_ix, col_ix)`.
     pub fn right_clicked_cell(&self) -> Option<(usize, usize)> {
         self.right_clicked_cell
+    }
+
+    /// Opens the selected row's menu at that row, scrolling it into view; without a selected row the action propagates.
+    pub(super) fn action_show_context_menu(
+        &mut self,
+        _: &ShowContextMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = self
+            .selected_row()
+            .filter(|row_ix| *row_ix < self.delegate.rows_count(cx))
+            .and_then(|row_ix| Some((row_ix, self.reveal_row(row_ix, cx)?)))
+            .is_some_and(|(row_ix, at)| {
+                self.row_menu_row = Some(row_ix);
+                open_at_position(&self.row_menu, at, window, cx)
+            });
+        if opened {
+            cx.notify();
+        } else {
+            self.row_menu_row = None;
+            cx.propagate();
+        }
+    }
+
+    /// Window position of the row near the body's start edge, after scrolling it into view at once: a deferred scroll
+    /// lands a frame too late to place the menu. `None` before the body is laid out.
+    fn reveal_row(&self, row_ix: usize, cx: &App) -> Option<Point<Pixels>> {
+        let handle = self.vertical_scroll_handle.0.borrow().base_handle.clone();
+        let body = handle.bounds();
+        if body.size.height <= px(0.) {
+            return None;
+        }
+        let row_height = self.options.size.table_row_height();
+        let frozen = self.frozen_row_count(cx);
+        let center = if let Some(list_ix) = row_ix.checked_sub(frozen) {
+            let (top, bottom) = (
+                row_height * list_ix as f32,
+                row_height * (list_ix + 1) as f32,
+            );
+            let offset = handle.offset();
+            let scrolled = -offset.y;
+            let y = if top < scrolled {
+                -top
+            } else if bottom > scrolled + body.size.height {
+                body.size.height - bottom
+            } else {
+                offset.y
+            }
+            .clamp(-handle.max_offset().y, px(0.));
+            handle.set_offset(point(offset.x, y));
+            body.top() + y + top + row_height / 2.
+        } else {
+            // A frozen row stays where it is, above the list.
+            body.top() - row_height * (frozen - row_ix) as f32 + row_height / 2.
+        };
+        let inset = ROW_MENU_INSET.min(body.size.width / 2.);
+        let x = if gpui_base::LayoutDirection::global(cx).is_rtl() {
+            body.right() - inset
+        } else {
+            body.left() + inset
+        };
+        Some(point(x, center))
     }
 
     /// Set or clear the right-clicked row state.
@@ -915,6 +1391,7 @@ where
     }
 
     fn select_col(&mut self, col_ix: usize, scroll: bool, cx: &mut Context<Self>) {
+        self.clear_rows(cx);
         self.selection_mode = SelectionMode::Column;
         self.selected_col = Some(col_ix);
         if scroll {
@@ -960,6 +1437,7 @@ where
     }
 
     fn select_cell(&mut self, row_ix: usize, col_ix: usize, scroll: bool, cx: &mut Context<Self>) {
+        self.clear_rows(cx);
         self.selection_mode = SelectionMode::Cell;
         self.selected_cell = Some((row_ix, col_ix));
         self.right_clicked_cell = None;
@@ -988,8 +1466,10 @@ where
 
     /// Clear the selection of the table.
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.clear_rows(cx);
         self.selection_mode = SelectionMode::Row;
         self.selected_row = None;
+        self.selected_row_key = None;
         self.selected_col = None;
         self.selected_cell = None;
         cx.emit(TableEvent::ClearSelection);
@@ -1089,6 +1569,7 @@ where
                     bounds: Bounds::default(),
                     column,
                     resize_handle_group: SharedString::from(format!("resizable-handle:{}", col_ix)),
+                    fill: self.delegate().fill_column(col_ix, cx),
                 }
             })
             .collect();
@@ -1112,8 +1593,78 @@ where
                 self.col_drag = None;
             }
         }
-        self.rebuild_col_origins();
-        self.update_header_layout(cx);
+        if !self.apply_fill_columns(cx) {
+            self.rebuild_col_origins();
+            self.update_header_layout(cx);
+        }
+    }
+
+    /// Whether any of `scrollable_cols` fills the width the others leave.
+    /// Fixed columns keep their own width.
+    fn has_fill_cols(&self, scrollable_cols: Range<usize>) -> bool {
+        self.col_groups[scrollable_cols].iter().any(|col| col.fill)
+    }
+
+    /// Divide the width the other scrollable columns leave among the fill
+    /// columns, the way the header's flex layout does. Returns whether a
+    /// width changed.
+    ///
+    /// The header lays its fill columns out itself and reports their widths
+    /// back, so a resized table is right in the same frame. This covers what
+    /// that cannot: widths read before the next frame, and fill columns
+    /// scrolled out of the header.
+    fn apply_fill_columns(&mut self, cx: &mut Context<Self>) -> bool {
+        let viewport_width = self.horizontal_scroll_handle.bounds().size.width;
+        self.fill_viewport_width = viewport_width;
+        if viewport_width <= px(0.) {
+            return false;
+        }
+
+        let mut remaining = viewport_width;
+        let mut fill_cols: SmallVec<[usize; 4]> = SmallVec::new();
+        for col_ix in self.scrollable_cols() {
+            let col = &self.col_groups[col_ix];
+            if col.fill {
+                fill_cols.push(col_ix);
+            } else {
+                remaining -= col.width;
+            }
+        }
+
+        // A column whose `min_width` is more than an even share keeps its
+        // `min_width`, which leaves less for the rest, so share again until
+        // every column left takes the share.
+        let mut widths: SmallVec<[(usize, Pixels); 4]> = SmallVec::new();
+        while !fill_cols.is_empty() {
+            let share = remaining.max(px(0.)) / fill_cols.len() as f32;
+            let count = fill_cols.len();
+            fill_cols.retain(|col_ix| {
+                let min_width = self.col_groups[*col_ix].column.min_width;
+                if min_width > share {
+                    remaining -= min_width;
+                    widths.push((*col_ix, min_width));
+                }
+                min_width <= share
+            });
+            if fill_cols.len() == count {
+                widths.extend(fill_cols.drain(..).map(|col_ix| (col_ix, share)));
+            }
+        }
+
+        let mut changed = false;
+        for (col_ix, width) in widths {
+            let col = &mut self.col_groups[col_ix];
+            if (col.width - width).abs() > px(0.01) {
+                col.width = width;
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.rebuild_col_origins();
+            self.update_header_layout(cx);
+        }
+        changed
     }
 
     fn update_header_layout(&mut self, cx: &mut Context<Self>) {
@@ -1244,6 +1795,7 @@ where
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.row_menu_row = None;
         self.update_right_clicked_row_from_mouse(Some(row_ix), cx);
     }
 
@@ -1285,9 +1837,7 @@ where
         }
 
         cx.stop_propagation();
-        if self.selects_row_on_click(e, cx) {
-            self.select_row(row_ix, true, cx);
-        }
+        self.click_row(e, row_ix, cx);
 
         if e.click_count() == 2 {
             cx.emit(TableEvent::DoubleClickedRow(row_ix));
@@ -1366,8 +1916,8 @@ where
         }
     }
 
-    fn has_selection(&self) -> bool {
-        self.selection() != TableSelection::None
+    fn has_selection(&self, cx: &App) -> bool {
+        self.selection() != TableSelection::None || self.selected_row_count(cx) > 0
     }
 
     /// Whether column `col_ix` participates in selection, see
@@ -1428,7 +1978,7 @@ where
     }
 
     pub(super) fn action_cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        if self.has_selection() {
+        if self.has_selection(cx) {
             self.clear_selection(cx);
             return;
         }
@@ -1467,6 +2017,9 @@ where
         // Row selection mode
         if !self.row_selectable {
             return;
+        }
+        if self.is_multiple() {
+            self.sync_lead(cx);
         }
         let mut selected_row = self.selected_row.unwrap_or(0);
         if selected_row > 0 {
@@ -1512,6 +2065,9 @@ where
         // Row selection mode
         if !self.row_selectable {
             return;
+        }
+        if self.is_multiple() {
+            self.sync_lead(cx);
         }
         let selected_row = match self.selected_row {
             Some(selected_row) if selected_row < rows_count.saturating_sub(1) => selected_row + 1,
@@ -1634,6 +2190,9 @@ where
         if !self.row_selectable {
             return;
         }
+        if self.is_multiple() {
+            self.sync_lead(cx);
+        }
         let current = self.selected_row.unwrap_or(0);
         let target = current.saturating_sub(step);
         self.select_row(target, true, cx);
@@ -1668,6 +2227,9 @@ where
         // Row selection mode
         if !self.row_selectable {
             return;
+        }
+        if self.is_multiple() {
+            self.sync_lead(cx);
         }
         let current = self.selected_row.unwrap_or(0);
         let max_row = rows_count.saturating_sub(1);
@@ -1827,11 +2389,14 @@ where
         }
 
         let mut changed = false;
+        let mut stopped_filling = false;
         if let Some(col_group) = self.col_groups.get_mut(ix) {
             if col_group.is_resizable() {
                 let new_width = size
                     .max(col_group.column.min_width)
                     .min(col_group.column.max_width);
+                // A width chosen by hand stays until the next `refresh`.
+                stopped_filling = std::mem::take(&mut col_group.fill);
                 if col_group.width != new_width {
                     col_group.width = new_width;
                     changed = true;
@@ -1839,9 +2404,11 @@ where
             }
         }
 
-        if changed {
-            self.rebuild_col_origins();
-            self.update_header_layout(cx);
+        if changed || stopped_filling {
+            if !self.apply_fill_columns(cx) {
+                self.rebuild_col_origins();
+                self.update_header_layout(cx);
+            }
             cx.notify();
         }
         changed
@@ -1887,6 +2454,7 @@ where
                 (None, sort) => columns.push((column.key.clone(), sort)),
             }
             self.delegate.perform_multi_sort(columns, window, cx);
+            self.rows_changed(cx);
             cx.notify();
             return;
         }
@@ -1903,6 +2471,7 @@ where
         }
 
         self.delegate_mut().perform_sort(col_ix, sort, window, cx);
+        self.rows_changed(cx);
 
         cx.notify();
     }
@@ -2072,10 +2641,9 @@ where
             return;
         }
 
-        // Stripe filler rows are rendered past the last row; never report them.
         let end = visible_range.end.clamp(items.start, items.end);
         let visible_range = visible_range.start.clamp(items.start, end)..end;
-        // A range wholly past the last item is stale; the list scrolls back next frame.
+        // A range wholly past the last item is stale; the uniform list clamps its own scroll offset in prepaint.
         if visible_range.is_empty() && !items.is_empty() {
             return;
         }
@@ -2440,9 +3008,7 @@ where
                     .when(self.row_selectable, |this| {
                         this.on_click(cx.listener(move |table, e: &ClickEvent, _window, cx| {
                             cx.stop_propagation();
-                            if table.selects_row_on_click(e, cx) {
-                                table.select_row(row_ix, true, cx);
-                            }
+                            table.click_row(e, row_ix, cx);
                         }))
                     })
             })
@@ -2502,6 +3068,7 @@ where
                     this.focusable()
                         .tab_index(0)
                         .focus_visible(move |style| style.bg(focus_color).opacity(1.))
+                        .on_key_down(crate::actions::claim_enter)
                         .on_key_down(cx.listener(move |table, event: &KeyDownEvent, window, cx| {
                             let key = &event.keystroke;
                             if key.key == "enter" && key.modifiers.shift && !event.is_held {
@@ -2542,7 +3109,13 @@ where
     /// The children must be one by one items.
     /// Because the horizontal scroll handle will use the child_item_bounds to
     /// calculate the item position for itself's `scroll_to_item` method.
-    fn render_th(&mut self, col_ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        is_fill: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entity_id = cx.entity_id();
         let col_group = self.col_groups.get(col_ix).expect("BUG: invalid col index");
 
@@ -2551,14 +3124,20 @@ where
         let name = col_group.column.name.clone();
         let icon = col_group.column.icon.clone();
         let paddings = col_group.column.paddings;
+        let min_width = col_group.column.min_width;
 
         h_flex()
             .h_full()
+            // The width is what the column adds to the header's content width.
+            // Without it that is the width of the title, which would hold the
+            // column wider than its `min_width`.
+            .when(is_fill, |this| this.flex_1().w(min_width).min_w(min_width))
             .when_some(self.delegate.th_bg(col_ix, cx), |header, background| {
                 header.bg(background)
             })
             .child(
                 self.render_cell(None, col_ix, window, cx)
+                    .when(is_fill, |this| this.w_auto().flex_1().min_w_0())
                     // A header given its own height may be shorter than a
                     // row, with no room for a row's padding above and below
                     // the name, so the name centres in it instead. A column's
@@ -2616,7 +3195,22 @@ where
             // to save the bounds of this col.
             .on_prepaint({
                 let view = cx.entity();
-                move |bounds, _, cx| view.update(cx, |r, _| r.col_groups[col_ix].bounds = bounds)
+                move |bounds, _, cx| {
+                    view.update(cx, |r, cx| {
+                        let Some(col) = r.col_groups.get_mut(col_ix) else {
+                            return;
+                        };
+                        col.bounds = bounds;
+                        if !is_fill || (col.width - bounds.size.width).abs() <= px(0.01) {
+                            return;
+                        }
+                        // The body rows prepaint after the header, so they
+                        // draw at this width in the same frame.
+                        col.width = bounds.size.width;
+                        r.rebuild_col_origins();
+                        r.update_header_layout(cx);
+                    });
+                }
             })
     }
 
@@ -2627,21 +3221,26 @@ where
     /// - `left_spacer_width` is the total width of the off-screen left columns,
     ///   used as a spacer div to keep visible columns at the correct position.
     ///
-    /// On the first frame `self.bounds` is zero, so a fallback that covers all
-    /// columns is returned to avoid a blank header on initial paint.
+    /// On the first frame `self.bounds` is zero. `fallback_width` (the window
+    /// width when rendering) then bounds the range, so the header is painted
+    /// without building every column; with no fallback all columns are used.
     fn calculate_visible_leaf_col_range(
         &self,
         scrollable_cols: Range<usize>,
+        fallback_width: Option<Pixels>,
     ) -> (Range<usize>, Pixels) {
         let (left_columns_count, total_cols) = (scrollable_cols.start, scrollable_cols.end);
 
-        if self.bounds.size.width == px(0.) {
-            return (scrollable_cols, px(0.));
-        }
-
-        let fixed_width =
-            self.fixed_head_cols_bounds.size.width + self.fixed_right_head_cols_bounds.size.width;
-        let available_width = (self.bounds.size.width - fixed_width).max(px(0.));
+        let available_width = if self.bounds.size.width == px(0.) {
+            match fallback_width {
+                Some(width) if width > px(0.) => width,
+                _ => return (scrollable_cols, px(0.)),
+            }
+        } else {
+            let fixed_width = self.fixed_head_cols_bounds.size.width
+                + self.fixed_right_head_cols_bounds.size.width;
+            (self.bounds.size.width - fixed_width).max(px(0.))
+        };
         // The scroll handle offset is negative when scrolled right; negate it
         // to obtain a positive distance from the left edge of the scroll area.
         let scroll_x = (-self.horizontal_scroll_handle.offset().x).max(px(0.));
@@ -2682,6 +3281,7 @@ where
     fn render_table_header(
         &mut self,
         scrollable_cols: Range<usize>,
+        (visible_col_range, left_spacer): (Range<usize>, Pixels),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -2703,8 +3303,12 @@ where
         let total_cols = self.col_groups.len();
         let left_columns_count = scrollable_cols.start;
         let right_columns_start = scrollable_cols.end;
-        let (visible_col_range, left_spacer) =
-            self.calculate_visible_leaf_col_range(scrollable_cols.clone());
+        // The header can share the width among its fill columns only when it
+        // renders all of them.
+        let has_fill_cols = self.has_fill_cols(scrollable_cols.clone());
+        let renders_all_fill_cols = scrollable_cols
+            .clone()
+            .all(|ix| !self.col_groups[ix].fill || visible_col_range.contains(&ix));
 
         let layout_len = self.header_layout.len();
         let header_row_height = self.header_row_height();
@@ -2804,6 +3408,10 @@ where
                             let is_leaf_row = row_ix + 1 == layout_len;
                             h_flex()
                                 .min_w_full()
+                                // The group cells are as wide as the columns were in the
+                                // last frame. Keep them from holding the header at that
+                                // width, or fill columns could not shrink.
+                                .when(!is_leaf_row && has_fill_cols, |this| this.w_0())
                                 .h(header_row_height)
                                 .when(header_border, |this| {
                                     this.border_b_1().border_color(cx.theme().border)
@@ -2823,8 +3431,10 @@ where
                                                 if !visible_col_range.contains(&ix) {
                                                     return None;
                                                 }
+                                                let is_fill = renders_all_fill_cols
+                                                    && self.col_groups[ix].fill;
                                                 Some(
-                                                    self.render_th(ix, window, cx)
+                                                    self.render_th(ix, is_fill, window, cx)
                                                         .into_any_element(),
                                                 )
                                             } else {
@@ -2837,7 +3447,14 @@ where
                                                 - self.col_origins[visible_col_range.end];
                                             r.child(div().w(right_spacer).h_full().flex_shrink_0())
                                         })
-                                        .child(self.delegate.render_last_empty_col(window, cx))
+                                        .when(
+                                            !has_fill_cols,
+                                            |r| {
+                                                r.child(
+                                                    self.delegate.render_last_empty_col(window, cx),
+                                                )
+                                            },
+                                        )
                                     } else {
                                         // Group header rows have far fewer cells (one per group),
                                         // so the cost of rendering all of them is negligible.
@@ -2847,7 +3464,14 @@ where
                                             window,
                                             cx,
                                         ))
-                                        .child(self.delegate.render_last_empty_col(window, cx))
+                                        .when(
+                                            !has_fill_cols,
+                                            |r| {
+                                                r.child(
+                                                    self.delegate.render_last_empty_col(window, cx),
+                                                )
+                                            },
+                                        )
                                     }
                                 })
                         }),
@@ -2963,7 +3587,7 @@ where
                                     return None;
                                 }
                                 let ix = cell.leaf_col_ix?;
-                                Some(self.render_th(ix, window, cx).into_any_element())
+                                Some(self.render_th(ix, false, window, cx).into_any_element())
                             }))
                             .children(self.render_group_row(row_cells, cols.clone(), window, cx))
                     })),
@@ -3170,160 +3794,156 @@ where
         row_ix: usize,
         rows_count: usize,
         scrollable_cols: Range<usize>,
-        columns_count: usize,
         is_filled: bool,
+        has_fill_cols: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let is_stripe_row = self.options.stripe && row_ix % 2 != 0;
-        // `selected_row()` is `None` outside row mode, so a selected cell or
-        // column never highlights its row.
-        let is_selected = self.selected_row() == Some(row_ix);
-        let row_height = self.options.size.table_row_height();
-
-        if row_ix < rows_count {
-            let is_last_row = row_ix + 1 == rows_count;
-            let need_render_border =
-                self.options.row_border && (is_selected || !is_last_row || !is_filled);
-
-            let mut tr = self.delegate.render_tr(row_ix, window, cx);
-            let style = tr.style().clone();
-            // As with cell labels, only build the name when it can be read.
-            let label = if window.is_a11y_active() || cfg!(feature = "test-support") {
-                self.delegate.row_label(row_ix, cx)
-            } else {
-                None
-            };
-
-            tr.role(gpui::Role::Row)
-                // Row 0 is the header row.
-                .aria_row_index(row_ix + 1)
-                .when_some(label, |this, label| this.aria_label(label))
-                .aria_selected(is_selected)
-                // While the table has focus, the selected row is the focused
-                // node for assistive technology.
-                .when(
-                    is_selected && self.focus_handle.is_focused(window),
-                    |this| this.aria_active_descendant(),
-                )
-                .h_flex()
-                .w_full()
-                .h(row_height)
-                .when(need_render_border, |this| {
-                    this.border_b_1().border_color(cx.theme().table_row_border)
-                })
-                .when(is_stripe_row, |this| this.bg(cx.theme().tokens.table_even))
-                .refine_style(&style)
-                .hover(|this| {
-                    if is_selected || self.right_clicked_row == Some(row_ix) {
-                        this
-                    } else {
-                        this.bg(cx.theme().tokens.table_hover)
-                    }
-                })
-                .when(self.cell_selectable && self.row_header, |this| {
-                    this.child(self.render_row_header_cell(row_ix, false, cx))
-                })
-                .when(scrollable_cols.start > 0, |this| {
-                    this.child(self.render_fixed_cells(
-                        row_ix,
-                        0..scrollable_cols.start,
-                        ColumnFixed::Left,
-                        window,
-                        cx,
-                    ))
-                })
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .h_full()
-                        .overflow_hidden()
-                        .relative()
-                        .child(TableRowCells {
-                            view: cx.entity(),
-                            row_ix,
-                            scrollable_cols: scrollable_cols.clone(),
-                        })
-                        .child(self.delegate.render_last_empty_col(window, cx)),
-                )
-                .when(scrollable_cols.end < self.col_groups.len(), |this| {
-                    this.child(self.render_fixed_cells(
-                        row_ix,
-                        scrollable_cols.end..self.col_groups.len(),
-                        ColumnFixed::Right,
-                        window,
-                        cx,
-                    ))
-                })
-                .when(is_selected, |this| {
-                    self.delegate.render_row_selection(row_ix, this, window, cx)
-                })
-                .test_support()
-                // Row right click row style
-                .when(self.right_clicked_row == Some(row_ix), |this| {
-                    // With row lines the ring covers the lines above and
-                    // below the row; without them it stays inside the row
-                    // and takes the row's own corners.
-                    let overlap = if self.options.row_border {
-                        px(-1.)
-                    } else {
-                        px(0.)
-                    };
-                    let mut ring = div()
-                        .top(if row_ix == 0 { px(0.) } else { overlap })
-                        .left(px(0.))
-                        .right(px(0.))
-                        .bottom(overlap)
-                        .absolute()
-                        .border_1()
-                        .border_color(cx.theme().selection);
-                    ring.style().corner_radii = style.corner_radii.clone();
-                    this.border_color(gpui::transparent_white()).child(ring)
-                })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, e, window, cx| {
-                        this.on_row_right_click(e, row_ix, window, cx);
-                    }),
-                )
-                .on_click(cx.listener(move |this, e, window, cx| {
-                    this.on_row_left_click(e, row_ix, window, cx);
-                }))
-                .into_any_element()
+        // Outside row mode no row is selected, so a selected cell or column
+        // never highlights its row.
+        let is_selected = self.is_row_selected(row_ix, cx);
+        // The lead of a multiple selection takes the keyboard focus, selected
+        // or not; a single selection is its own lead.
+        let is_lead = if self.is_multiple() {
+            self.selection_mode.is_row() && self.selected_row == Some(row_ix)
         } else {
-            let cols_width = self
-                .col_origins
-                .get(columns_count.min(self.col_groups.len()))
-                .copied()
-                .unwrap_or(px(0.));
+            is_selected
+        };
+        let row_height = self.options.size.table_row_height();
+        let is_last_row = row_ix + 1 == rows_count;
+        // A striped table's stripe fill draws the rule under an unfilled last row.
+        let need_render_border = self.options.row_border
+            && (is_selected || !is_last_row || (!self.options.stripe && !is_filled));
 
-            // Render fake rows to fill the rest table space
-            self.delegate
-                .render_tr(row_ix, window, cx)
-                .h_flex()
-                .w_full()
-                .h(row_height)
-                .when(self.options.row_border, |this| {
-                    this.border_b_1().border_color(cx.theme().table_row_border)
-                })
-                .when(is_stripe_row, |this| this.bg(cx.theme().tokens.table_even))
-                .when(self.cell_selectable && self.row_header, |this| {
-                    // Render empty row header cell for fake rows
+        let mut tr = self.delegate.render_tr(row_ix, window, cx);
+        let style = tr.style().clone();
+        // As with cell labels, only build the name when it can be read.
+        let label = if window.is_a11y_active() || cfg!(feature = "test-support") {
+            self.delegate.row_label(row_ix, cx)
+        } else {
+            None
+        };
+
+        tr.role(gpui::Role::Row)
+            // Row 0 is the header row.
+            .aria_row_index(row_ix + 1)
+            .when_some(label, |this, label| this.aria_label(label))
+            .aria_selected(is_selected)
+            // While the table has focus, the selected row (the lead of a
+            // multiple selection) is the focused node for assistive
+            // technology.
+            .when(is_lead && self.focus_handle.is_focused(window), |this| {
+                this.aria_active_descendant()
+            })
+            .h_flex()
+            .w_full()
+            .h(row_height)
+            .when(need_render_border, |this| {
+                this.border_b_1().border_color(cx.theme().table_row_border)
+            })
+            .when(is_stripe_row, |this| this.bg(cx.theme().tokens.table_even))
+            .refine_style(&style)
+            .hover(|this| {
+                if is_selected || self.right_clicked_row == Some(row_ix) {
+                    this
+                } else {
+                    this.bg(cx.theme().tokens.table_hover)
+                }
+            })
+            .when(self.cell_selectable && self.row_header, |this| {
+                this.child(self.render_row_header_cell(row_ix, false, cx))
+            })
+            .when(scrollable_cols.start > 0, |this| {
+                this.child(self.render_fixed_cells(
+                    row_ix,
+                    0..scrollable_cols.start,
+                    ColumnFixed::Left,
+                    window,
+                    cx,
+                ))
+            })
+            .child(
+                h_flex()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    .relative()
+                    .child(TableRowCells {
+                        view: cx.entity(),
+                        row_ix,
+                        scrollable_cols: scrollable_cols.clone(),
+                    })
+                    .when(!has_fill_cols, |this| {
+                        this.child(self.delegate.render_last_empty_col(window, cx))
+                    }),
+            )
+            .when(scrollable_cols.end < self.col_groups.len(), |this| {
+                this.child(self.render_fixed_cells(
+                    row_ix,
+                    scrollable_cols.end..self.col_groups.len(),
+                    ColumnFixed::Right,
+                    window,
+                    cx,
+                ))
+            })
+            .when(is_selected, |this| {
+                self.delegate.render_row_selection(row_ix, this, window, cx)
+            })
+            .test_support()
+            // The lead of a multiple selection, outlined while the table
+            // has focus unless it is the only selected row.
+            .when(
+                self.is_multiple()
+                    && is_lead
+                    && self.right_clicked_row != Some(row_ix)
+                    && !(is_selected
+                        && self
+                            .selection
+                            .selected_count(&TableRows::new(&self.delegate, cx))
+                            == 1)
+                    && self.focus_handle.is_focused(window),
+                |this| {
                     this.child(
                         div()
-                            .w(px(40.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .table_cell_size(self.options.size, cx),
+                            .absolute()
+                            .inset_0()
+                            .border_1()
+                            .border_color(cx.theme().ring),
                     )
-                })
-                // The fake cells paint nothing, so a single spacer as wide as all
-                // the columns keeps the last empty column in place without laying
-                // out one element per column.
-                .child(div().flex_shrink_0().h_full().w(cols_width))
-                .child(self.delegate.render_last_empty_col(window, cx))
-                .into_any_element()
-        }
+                },
+            )
+            // Row right click row style
+            .when(self.right_clicked_row == Some(row_ix), |this| {
+                // With row lines the ring covers the lines above and
+                // below the row; without them it stays inside the row
+                // and takes the row's own corners.
+                let overlap = if self.options.row_border {
+                    px(-1.)
+                } else {
+                    px(0.)
+                };
+                let mut ring = div()
+                    .top(if row_ix == 0 { px(0.) } else { overlap })
+                    .left(px(0.))
+                    .right(px(0.))
+                    .bottom(overlap)
+                    .absolute()
+                    .border_1()
+                    .border_color(cx.theme().selection);
+                ring.style().corner_radii = style.corner_radii.clone();
+                this.border_color(gpui::transparent_white()).child(ring)
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e, window, cx| {
+                    this.on_row_right_click(e, row_ix, window, cx);
+                }),
+            )
+            .on_click(cx.listener(move |this, e, window, cx| {
+                this.on_row_left_click(e, row_ix, window, cx);
+            }))
+            .into_any_element()
     }
 
     /// Render the body cells of the fixed columns `cols` pinned to `side`.
@@ -3393,23 +4013,6 @@ where
             .flex_shrink_0()
             .children(items)
             .children(self.render_fixed_cols_border(side, cx))
-    }
-
-    /// Calculate the extra rows needed to fill the table empty space when `stripe` is true.
-    fn calculate_extra_rows_needed(
-        &self,
-        total_height: Pixels,
-        actual_height: Pixels,
-        row_height: Pixels,
-    ) -> usize {
-        let mut extra_rows_needed = 0;
-
-        let remaining_height = total_height - actual_height;
-        if remaining_height > px(0.) {
-            extra_rows_needed = (remaining_height / row_height).floor() as usize;
-        }
-
-        extra_rows_needed
     }
 
     #[inline]
@@ -3513,10 +4116,17 @@ where
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.measure(window, cx);
 
-        let columns_count = self.delegate.columns_count(cx);
         let scrollable_cols = self.scrollable_cols();
         let rows_count = self.delegate.rows_count(cx);
         let loading = self.delegate.loading(cx);
+        if self.is_multiple() && rows_count != self.selection_rows_count {
+            self.selection_rows_count = rows_count;
+            if self.selection.invalidate_rows(rows_count) {
+                self.selection_events
+                    .update(cx, SelectionEvents::emit_change);
+            }
+            self.sync_lead(cx);
+        }
 
         let row_height = self.options.size.table_row_height();
         let total_height = self
@@ -3533,18 +4143,26 @@ where
                 self.scroll_body_to_row(row, strategy, cx);
             }
         }
+        let header_cols = self.calculate_visible_leaf_col_range(
+            scrollable_cols.clone(),
+            Some(window.viewport_size().width),
+        );
+        let header_has_all_cols = header_cols.0 == scrollable_cols;
         let frozen_height = row_height * frozen_rows as f32;
         let scrollable_rows = rows_count - frozen_rows;
         let actual_height = row_height * scrollable_rows as f32;
-        let extra_rows_count =
-            self.calculate_extra_rows_needed(total_height, actual_height, row_height);
-        let render_rows_count = if self.options.stripe {
-            scrollable_rows + extra_rows_count
-        } else {
-            scrollable_rows
-        };
         let has_right_click = self.right_clicked_row.is_some() || self.right_clicked_cell.is_some();
         let is_filled = total_height > Pixels::ZERO && total_height <= actual_height;
+        let stripe_fill = (self.options.stripe && scrollable_rows > 0).then(|| {
+            let last_ix = rows_count - 1;
+            StripeFill {
+                stripe: cx.theme().tokens.table_even,
+                rule: self.options.row_border.then(|| cx.theme().table_row_border),
+                first_row: frozen_rows,
+                last_row_has_rule: self.is_row_selected(last_ix, cx)
+                    || self.right_clicked_row == Some(last_ix),
+            }
+        });
 
         let loading_view = if loading {
             Some(
@@ -3584,7 +4202,7 @@ where
             .test_support()
             .size_full()
             .overflow_hidden()
-            .child(self.render_table_header(scrollable_cols.clone(), window, cx))
+            .child(self.render_table_header(scrollable_cols.clone(), header_cols, window, cx))
             .when(frozen_rows > 0, |this| {
                 // Both bands use the same horizontal visibility calculation.
                 this.on_prepaint({
@@ -3593,6 +4211,7 @@ where
                 })
             })
             .when(frozen_rows > 0, |this| {
+                let has_fill_cols = self.has_fill_cols(scrollable_cols.clone());
                 this.child(
                     v_flex()
                         .id("table-frozen-rows")
@@ -3604,8 +4223,8 @@ where
                                 row,
                                 rows_count,
                                 scrollable_cols.clone(),
-                                columns_count,
                                 is_filled,
+                                has_fill_cols,
                                 window,
                                 cx,
                             )
@@ -3624,7 +4243,11 @@ where
             .context_menu({
                 let view = cx.entity();
                 move |this, window: &mut Window, cx: &mut Context<PopupMenu>| {
-                    if let Some(row_ix) = view.read(cx).right_clicked_row {
+                    // The keyboard's request is for the menu being built now, and wins over an older right click.
+                    let row_ix = view.update(cx, |table, _| {
+                        table.row_menu_row.take().or(table.right_clicked_row)
+                    });
+                    if let Some(row_ix) = row_ix {
                         view.update(cx, |menu, cx| {
                             menu.delegate_mut().context_menu(row_ix, this, window, cx)
                         })
@@ -3636,9 +4259,10 @@ where
                 }
             })
             .map(|this| {
+                self.row_menu = this.keyboard_trigger();
                 if rows_count == 0 {
                     this.children(empty_view)
-                } else if render_rows_count > 0 {
+                } else if scrollable_rows > 0 {
                     this.child(
                         h_flex()
                             .id("table-body")
@@ -3659,14 +4283,14 @@ where
                                 }),
                             )
                             .on_click(cx.listener(|table, _, _, cx| {
-                                if table.has_selection() {
+                                if table.has_selection(cx) {
                                     table.clear_selection(cx);
                                 }
                             }))
                             .child(
                                 uniform_list(
                                     "table-uniform-list",
-                                    render_rows_count,
+                                    scrollable_rows,
                                     cx.processor(
                                         move |table, visible_range: Range<usize>, window, cx| {
                                             if frozen_rows == 0 {
@@ -3688,30 +4312,21 @@ where
                                                 cx,
                                             );
 
-                                            if scrollable_rows > 0
-                                                && visible_range.start >= rows_count
-                                            {
-                                                table.scroll_to_row(
-                                                    rows_count.saturating_sub(1),
-                                                    cx,
-                                                );
-                                            }
-
                                             let mut items = Vec::with_capacity(
                                                 visible_range
                                                     .end
                                                     .saturating_sub(visible_range.start),
                                             );
 
-                                            // Render fake rows to fill the table
+                                            let has_fill_cols =
+                                                table.has_fill_cols(scrollable_cols.clone());
                                             visible_range.for_each(|row_ix| {
-                                                // Render real rows for available data
                                                 items.push(table.render_table_row(
                                                     row_ix,
                                                     rows_count,
                                                     scrollable_cols.clone(),
-                                                    columns_count,
                                                     is_filled,
+                                                    has_fill_cols,
                                                     window,
                                                     cx,
                                                 ));
@@ -3725,6 +4340,10 @@ where
                                 .size_full()
                                 .with_sizing_behavior(ListSizingBehavior::Auto)
                                 .track_scroll(&self.vertical_scroll_handle)
+                                .map(|rows| match stripe_fill {
+                                    Some(fill) => rows.with_decoration(fill),
+                                    None => rows,
+                                })
                                 .map(|rows| {
                                     gpui_base::ScrollBounce::new(
                                         "table-scroll-bounce",
@@ -3775,8 +4394,9 @@ where
             })
             .on_prepaint({
                 let state = cx.entity();
-                move |bounds, _, cx| {
-                    state.update(cx, |state, cx| {
+                move |bounds, window, cx| {
+                    let entity_id = state.entity_id();
+                    let header_is_stale = state.update(cx, |state, cx| {
                         state.bounds = bounds;
                         let pending =
                             state.pending_scroll_to_row.is_some() && bounds.size.height > px(0.);
@@ -3786,7 +4406,24 @@ where
                         {
                             cx.notify();
                         }
-                    })
+                        if state.fill_viewport_width
+                            == state.horizontal_scroll_handle.bounds().size.width
+                        {
+                            return false;
+                        }
+                        // The header was built for the old widths: its group
+                        // cells keep them, and it may lack columns that a
+                        // narrower fill column brings into view.
+                        state.apply_fill_columns(cx)
+                            || (state.has_fill_cols(state.scrollable_cols())
+                                && (state.header_layout.len() > 1 || !header_has_all_cols))
+                    });
+                    // Only a new viewport width gets here. The widths alone
+                    // differ in every frame of a table refreshed on every
+                    // render, since layout rounds them to device pixels.
+                    if header_is_stale {
+                        window.on_next_frame(move |_, cx| cx.notify(entity_id));
+                    }
                 }
             })
             .when(!window.is_inspector_picking(cx), |this| {
@@ -4005,6 +4642,95 @@ mod tests {
         table.read_with(cx, |table, _| {
             assert_eq!(table.delegate.order, [("name".into(), Descending)]);
         });
+    }
+
+    gpui::actions!(table_test, [Noop]);
+
+    /// Remembers the row its context menu was last built for.
+    #[derive(Default)]
+    struct RowMenuDelegate {
+        last_row: Option<usize>,
+    }
+
+    impl TableDelegate for RowMenuDelegate {
+        fn columns_count(&self, _: &App) -> usize {
+            2
+        }
+
+        fn rows_count(&self, _: &App) -> usize {
+            40
+        }
+
+        fn column(&self, col_ix: usize, _: &App) -> Column {
+            Column::new(format!("c{col_ix}"), format!("Column {col_ix}")).width(px(100.))
+        }
+
+        fn context_menu(
+            &mut self,
+            row_ix: usize,
+            menu: PopupMenu,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> PopupMenu {
+            self.last_row = Some(row_ix);
+            menu.menu("Open", Box::new(Noop))
+        }
+
+        fn render_td(
+            &mut self,
+            _: usize,
+            _: usize,
+            _: &mut Window,
+            _: &mut Context<TableState<Self>>,
+        ) -> impl IntoElement {
+            div()
+        }
+    }
+
+    struct RowMenuTable(Entity<TableState<RowMenuDelegate>>);
+
+    impl Render for RowMenuTable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().w(px(300.)).h(px(200.)).child(DataTable::new(&self.0))
+        }
+    }
+
+    /// Selects `selected`, with `frozen` leading rows frozen, and presses Shift+F10 in the table.
+    #[cfg(feature = "test-support")]
+    fn keyboard_menu_row(selected: usize, frozen: usize, cx: &mut TestAppContext) -> Option<usize> {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            RowMenuTable(cx.new(|cx| {
+                TableState::new(RowMenuDelegate::default(), window, cx).frozen_rows(frozen)
+            }))
+        });
+        let state = view.read_with(cx, |view, _| view.0.clone());
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        draw(cx);
+        cx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_selected_row(selected, cx);
+                state.focus_handle(cx).focus(window, cx);
+            })
+        });
+        draw(cx);
+        cx.simulate_keystrokes("shift-f10");
+        cx.run_until_parked();
+        draw(cx);
+        state.read_with(cx, |state, _| state.delegate.last_row)
+    }
+
+    #[cfg(feature = "test-support")]
+    #[gpui::test]
+    fn shift_f10_opens_the_menu_of_the_selected_row(cx: &mut TestAppContext) {
+        assert_eq!(keyboard_menu_row(1, 0, cx), Some(1));
+        // A row out of view scrolls in first.
+        assert_eq!(keyboard_menu_row(30, 0, cx), Some(30));
+        // A frozen row sits above the list, and the rows below it keep their table index.
+        assert_eq!(keyboard_menu_row(0, 1, cx), Some(0));
+        assert_eq!(keyboard_menu_row(2, 1, cx), Some(2));
     }
 
     struct WidthsDelegate;
@@ -4317,6 +5043,87 @@ mod tests {
         draw(cx);
         draw(cx);
         assert_eq!(panel.read_with(cx, |panel, _| panel.renders), renders);
+    }
+
+    struct StripedTable(Entity<TableState<ThreeRowsDelegate>>, Pixels);
+
+    impl Render for StripedTable {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(240.))
+                .h(self.1)
+                .child(DataTable::new(&self.0).stripe(true))
+        }
+    }
+
+    /// Growing a striped table fills the new height down to its bottom edge, with a cut-off last stripe.
+    #[gpui::test]
+    fn a_striped_table_is_filled_to_its_bottom_after_growing(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            StripedTable(
+                cx.new(|cx| TableState::new(ThreeRowsDelegate, window, cx)),
+                px(200.),
+            )
+        });
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        // The first frame learns the table's height, the second fills it.
+        draw(cx);
+        draw(cx);
+        view.update(cx, |view, cx| {
+            view.1 = px(400.);
+            cx.notify();
+        });
+        draw(cx);
+        cx.update(|window, cx| {
+            let even = cx.theme().tokens.table_even.background;
+            let scale = window.scale_factor();
+            let bottom = window
+                .painted_quads()
+                .iter()
+                .filter(|quad| quad.background == even)
+                .map(|quad| quad.bounds.bottom().0 / scale)
+                .fold(0., f32::max);
+            assert!(bottom >= 400., "the stripes end at {bottom}");
+        });
+    }
+
+    /// Frozen rows sit above the list, but they are rows of the table: the
+    /// stripes below the last row go on with the rows above them.
+    #[gpui::test]
+    fn the_stripes_below_the_rows_count_the_frozen_rows(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            StripedTable(
+                cx.new(|cx| TableState::new(ThreeRowsDelegate, window, cx).frozen_rows(1)),
+                px(400.),
+            )
+        });
+        // The first frame learns the table's height, the second fills it.
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        // The list holds rows 1 and 2, so its fillers are rows 3, 4 and on.
+        let fillers: Vec<_> = (2..8)
+            .map(|ix| {
+                let selector: &'static str = Box::leak(format!("table-filler:{ix}").into());
+                (ix, cx.debug_bounds(selector).expect("a filler row"))
+            })
+            .collect();
+        cx.update(|window, cx| {
+            let even = cx.theme().tokens.table_even.background;
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            for (ix, bounds) in fillers {
+                let drawn = bounds.scale(scale);
+                let striped = quads
+                    .iter()
+                    .any(|quad| quad.bounds == drawn && quad.background == even);
+                assert_eq!(striped, (1 + ix) % 2 != 0, "filler {ix}");
+            }
+        });
     }
 
     impl TableDelegate for WidthsDelegate {
@@ -5126,6 +5933,874 @@ mod tests {
                 assert_eq!(table.selected_row(), Some(1));
             })
             .unwrap();
+    }
+
+    mod fill_column {
+        use super::*;
+
+        struct FillDelegate {
+            columns: Vec<Column>,
+            fill: Vec<usize>,
+            groups: Option<Vec<ColumnGroup>>,
+        }
+
+        impl FillDelegate {
+            fn new(columns: Vec<Column>, fill: impl Into<Vec<usize>>) -> Self {
+                Self {
+                    columns,
+                    fill: fill.into(),
+                    groups: None,
+                }
+            }
+        }
+
+        impl TableDelegate for FillDelegate {
+            fn columns_count(&self, _: &App) -> usize {
+                self.columns.len()
+            }
+
+            fn rows_count(&self, _: &App) -> usize {
+                4
+            }
+
+            fn column(&self, col_ix: usize, _: &App) -> Column {
+                self.columns[col_ix].clone()
+            }
+
+            fn fill_column(&self, col_ix: usize, _: &App) -> bool {
+                self.fill.contains(&col_ix)
+            }
+
+            fn group_headers(&self, _: &App) -> Option<Vec<Vec<ColumnGroup>>> {
+                self.groups.clone().map(|groups| vec![groups])
+            }
+
+            fn render_td(
+                &mut self,
+                row_ix: usize,
+                col_ix: usize,
+                _: &mut Window,
+                _: &mut Context<TableState<Self>>,
+            ) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .debug_selector(move || format!("cell-{row_ix}-{col_ix}"))
+            }
+
+            fn render_last_empty_col(
+                &mut self,
+                _: &mut Window,
+                _: &mut Context<TableState<Self>>,
+            ) -> impl IntoElement {
+                div()
+                    .w_3()
+                    .h_full()
+                    .flex_shrink_0()
+                    .debug_selector(|| "last-empty-col".into())
+            }
+        }
+
+        struct Harness {
+            table: Entity<TableState<FillDelegate>>,
+            width: Pixels,
+            refresh_on_render: bool,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                if self.refresh_on_render {
+                    self.table.update(cx, |table, cx| table.refresh(cx));
+                }
+                div()
+                    .w(self.width)
+                    .h(px(200.))
+                    .child(DataTable::new(&self.table).bordered(false))
+            }
+        }
+
+        impl Harness {
+            fn open(
+                delegate: FillDelegate,
+                width: f32,
+                configure: impl FnOnce(TableState<FillDelegate>) -> TableState<FillDelegate>,
+                cx: &mut TestAppContext,
+            ) -> (
+                Entity<Self>,
+                Entity<TableState<FillDelegate>>,
+                &mut gpui::VisualTestContext,
+            ) {
+                cx.update(crate::init);
+                let (view, cx) = cx.add_window_view(|window, cx| Harness {
+                    table: cx.new(|cx| configure(TableState::new(delegate, window, cx))),
+                    width: px(width),
+                    refresh_on_render: false,
+                });
+                let table = view.read_with(cx, |view, _| view.table.clone());
+                (view, table, cx)
+            }
+        }
+
+        /// Run the frames the table asks for, and return how many there were.
+        fn settle(cx: &mut gpui::VisualTestContext) -> usize {
+            (0..10)
+                .take_while(|_| cx.update(|window, cx| window.simulate_next_frame(cx)) > 0)
+                .count()
+        }
+
+        /// Draws a single frame, so that what follows sees the first one at
+        /// this width.
+        fn set_width(view: &Entity<Harness>, width: f32, cx: &mut gpui::VisualTestContext) {
+            view.update(cx, |view, cx| {
+                view.width = px(width);
+                cx.notify();
+            });
+        }
+
+        fn resize(
+            table: &Entity<TableState<FillDelegate>>,
+            col_ix: usize,
+            width: Pixels,
+            cx: &mut gpui::VisualTestContext,
+        ) {
+            cx.update(|window, cx| {
+                table.update(cx, |table, cx| {
+                    table.resize_cols(col_ix, width, window, cx);
+                })
+            });
+        }
+
+        fn widths(
+            table: &Entity<TableState<FillDelegate>>,
+            cx: &mut gpui::VisualTestContext,
+        ) -> Vec<f32> {
+            table.read_with(cx, |table, _| {
+                table
+                    .col_groups
+                    .iter()
+                    .map(|col| f32::from(col.width))
+                    .collect()
+            })
+        }
+
+        fn column(key: &'static str, width: f32) -> Column {
+            Column::new(key, key).width(px(width))
+        }
+
+        #[gpui::test]
+        fn a_fill_column_takes_the_width_the_others_leave(cx: &mut TestAppContext) {
+            let delegate = FillDelegate::new(
+                vec![
+                    column("name", 140.),
+                    column("size", 80.),
+                    column("the path of the file in its project", 100.).min_width(px(60.)),
+                ],
+                [2],
+            );
+            let (view, table, cx) = Harness::open(delegate, 600., |table| table, cx);
+
+            // The header and the body agree in the first frame, and the last
+            // column ends at the table's edge.
+            assert_eq!(widths(&table, cx), [140., 80., 380.]);
+            let header = table.read_with(cx, |table, _| table.col_groups[2].bounds);
+            assert_eq!((header.left(), header.right()), (px(220.), px(600.)));
+            let row = cx.debug_bounds("cell-0-2").unwrap();
+            assert!(row.left() >= px(220.) && row.right() <= px(600.));
+            assert!(row.size.width > px(340.));
+            assert!(cx.debug_bounds("last-empty-col").is_none());
+
+            // Another column's resize is taken up at once.
+            resize(&table, 0, px(200.), cx);
+            assert_eq!(widths(&table, cx), [200., 80., 320.]);
+
+            // One fill column needs no second frame to follow the table.
+            settle(cx);
+            set_width(&view, 500., cx);
+            assert_eq!(widths(&table, cx), [200., 80., 220.]);
+            assert_eq!(settle(cx), 0);
+
+            // `min_width` holds, in the frame the table narrows, also when the
+            // title is wider.
+            set_width(&view, 300., cx);
+            assert_eq!(widths(&table, cx), [200., 80., 60.]);
+        }
+
+        #[gpui::test]
+        fn a_resized_fill_column_keeps_its_width_until_refresh(cx: &mut TestAppContext) {
+            let delegate = FillDelegate::new(vec![column("name", 100.), column("path", 100.)], [1]);
+            let (view, table, cx) = Harness::open(delegate, 600., |table| table, cx);
+            assert_eq!(widths(&table, cx), [100., 500.]);
+
+            // Also when it is given the width it already has.
+            resize(&table, 1, px(500.), cx);
+            set_width(&view, 700., cx);
+            assert_eq!(widths(&table, cx), [100., 500.]);
+            assert!(cx.debug_bounds("last-empty-col").is_some());
+
+            table.update(cx, |table, cx| table.refresh(cx));
+            assert_eq!(widths(&table, cx), [100., 600.]);
+        }
+
+        #[gpui::test]
+        fn fill_columns_share_the_width_and_keep_their_min_width(cx: &mut TestAppContext) {
+            let delegate = FillDelegate::new(
+                vec![
+                    column("pinned", 100.).fixed_left(),
+                    column("name", 100.),
+                    column("a", 100.).min_width(px(200.)),
+                    column("b", 100.).min_width(px(50.)),
+                    column("pinned-right", 100.).fixed_right(),
+                ],
+                // Fixed columns keep their own width.
+                [0, 2, 3, 4],
+            );
+            let (view, table, cx) = Harness::open(delegate, 800., |table| table, cx);
+            assert_eq!(widths(&table, cx), [100., 100., 250., 250., 100.]);
+
+            // An even share of 300 px is below the first column's `min_width`.
+            set_width(&view, 600., cx);
+            assert_eq!(widths(&table, cx), [100., 100., 200., 100., 100.]);
+            resize(&table, 1, px(120.), cx);
+            assert_eq!(widths(&table, cx), [100., 120., 200., 80., 100.]);
+        }
+
+        #[gpui::test]
+        fn a_moved_fill_column_still_fills(cx: &mut TestAppContext) {
+            let delegate = FillDelegate::new(vec![column("path", 100.), column("name", 100.)], [0]);
+            let (view, table, cx) = Harness::open(delegate, 600., |table| table, cx);
+            cx.update(|window, cx| {
+                table.update(cx, |table, cx| table.move_column(0, 1, window, cx))
+            });
+            set_width(&view, 700., cx);
+            assert_eq!(widths(&table, cx), [100., 600.]);
+        }
+
+        #[gpui::test]
+        fn group_headers_follow_a_fill_column(cx: &mut TestAppContext) {
+            let mut delegate = FillDelegate::new(
+                vec![
+                    column("a", 100.),
+                    column("b", 100.),
+                    column("c", 100.).min_width(px(60.)),
+                ],
+                [2],
+            );
+            delegate.groups = Some(vec![
+                ColumnGroup::new("Left", 1),
+                ColumnGroup::new("Right", 2),
+            ]);
+            let (view, table, cx) = Harness::open(delegate, 500., |table| table, cx);
+
+            for (width, fill) in [(800., 600.), (500., 300.)] {
+                set_width(&view, width, cx);
+                assert_eq!(widths(&table, cx), [100., 100., fill]);
+                assert_eq!(
+                    table.read_with(cx, |table, _| table.header_layout[0][1].width),
+                    px(100. + fill)
+                );
+            }
+        }
+
+        #[gpui::test]
+        fn columns_uncovered_by_a_narrower_fill_column_get_their_headers(cx: &mut TestAppContext) {
+            // The first frame's header has room for the wide column only.
+            let delegate = FillDelegate::new(
+                vec![
+                    column("path", 2400.),
+                    column("a", 100.),
+                    column("b", 100.),
+                    column("c", 100.),
+                ],
+                [0],
+            );
+            let (_, table, cx) = Harness::open(delegate, 600., |table| table, cx);
+            assert_eq!(widths(&table, cx), [300., 100., 100., 100.]);
+
+            settle(cx);
+            let headers = table.read_with(cx, |table, _| {
+                let bounds = table.col_groups.iter().map(|col| col.bounds);
+                bounds
+                    .map(|bounds| (bounds.left(), bounds.right()))
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(
+                headers,
+                [(0., 300.), (300., 400.), (400., 500.), (500., 600.)]
+                    .map(|(left, right)| (px(left), px(right)))
+            );
+        }
+
+        #[gpui::test]
+        fn a_table_refreshed_on_every_render_stops_asking_for_frames(cx: &mut TestAppContext) {
+            // A third of 500 px is not a whole number of device pixels, so the
+            // header is laid out at other widths than `refresh` computes.
+            let columns = ["a", "b", "c"].map(|key| column(key, 100.)).to_vec();
+            let mut delegate = FillDelegate::new(columns, [0, 1, 2]);
+            delegate.groups = Some(vec![ColumnGroup::new("All", 3)]);
+            let (view, _, cx) = Harness::open(delegate, 800., |table| table, cx);
+            view.update(cx, |view, _| view.refresh_on_render = true);
+            set_width(&view, 500., cx);
+            assert!(settle(cx) <= 1);
+        }
+
+        #[gpui::test]
+        fn fill_columns_scrolled_out_of_the_header_share_the_width(cx: &mut TestAppContext) {
+            let columns = (0..10)
+                .map(|ix| Column::new(format!("c-{ix}"), "C").width(px(100.)))
+                .map(|column| column.min_width(px(100.)))
+                .collect();
+            let (view, table, cx) =
+                Harness::open(FillDelegate::new(columns, [0, 9]), 500., |table| table, cx);
+            assert_eq!(widths(&table, cx), [100.; 10]);
+
+            // The header renders only the first of the two when this frame
+            // starts.
+            set_width(&view, 1400., cx);
+            let widths = widths(&table, cx);
+            assert_eq!((widths[0], widths[9]), (300., 300.));
+        }
+
+        #[gpui::test]
+        fn a_fill_column_takes_the_width_of_removed_fixed_columns(cx: &mut TestAppContext) {
+            // The header starts too narrow to render the fill column.
+            let mut columns = vec![column("pinned", 600.).fixed_left()];
+            columns.extend((0..6).map(|_| column("c", 100.)));
+            columns.push(column("path", 100.));
+            let delegate = FillDelegate::new(columns, [7]);
+            let (_, table, cx) = Harness::open(delegate, 900., |table| table, cx);
+            assert_eq!(widths(&table, cx)[7], 20.);
+
+            cx.update(|_, cx| {
+                table.update(cx, |table, cx| {
+                    table.delegate_mut().columns.remove(0);
+                    table.delegate_mut().fill = vec![6];
+                    table.refresh(cx);
+                    cx.notify();
+                })
+            });
+            // The frame `notify` asked for is enough.
+            assert_eq!(widths(&table, cx)[6], 300.);
+        }
+
+        #[gpui::test]
+        fn frozen_rows_and_row_headers_leave_room_for_a_fill_column(cx: &mut TestAppContext) {
+            let delegate = FillDelegate::new(vec![column("name", 100.), column("path", 100.)], [1]);
+            let (_, table, cx) = Harness::open(
+                delegate,
+                600.,
+                |table| table.frozen_rows(1).cell_selectable(true).row_header(true),
+                cx,
+            );
+            // The number of frozen rows depends on the height measured in the
+            // first frame.
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            let header = table.read_with(cx, |table, _| table.col_groups[1].bounds);
+            assert!(header.left() > px(100.));
+            assert_eq!(header.right(), px(600.));
+            let frozen = cx.debug_bounds("cell-0-1").unwrap();
+            let scrolled = cx.debug_bounds("cell-1-1").unwrap();
+            assert_eq!(
+                (frozen.left(), frozen.right()),
+                (scrolled.left(), scrolled.right())
+            );
+            assert!(frozen.left() >= header.left() && frozen.right() <= header.right());
+            assert!(cx.debug_bounds("last-empty-col").is_none());
+        }
+    }
+
+    mod multiple_selection {
+        use std::{cell::Cell, rc::Rc};
+
+        use gpui::{
+            Context, Entity, Modifiers, Render, TestAppContext, VisualTestContext, Window, div,
+        };
+
+        use super::*;
+        use crate::{
+            SelectionChange,
+            table::{Column, DataTable},
+        };
+
+        struct SelectDelegate {
+            ids: Vec<u64>,
+            keyed: bool,
+            key_calls: Rc<Cell<usize>>,
+        }
+
+        impl SelectDelegate {
+            fn new(rows: usize, keyed: bool) -> Self {
+                Self {
+                    ids: (0..rows as u64).collect(),
+                    keyed,
+                    key_calls: Rc::default(),
+                }
+            }
+        }
+
+        impl TableDelegate for SelectDelegate {
+            fn columns_count(&self, _: &App) -> usize {
+                1
+            }
+            fn rows_count(&self, _: &App) -> usize {
+                self.ids.len()
+            }
+            fn column(&self, _: usize, _: &App) -> Column {
+                Column::new("id", "Id")
+            }
+            fn row_key(&self, row_ix: usize, _: &App) -> Option<SelectionKey> {
+                self.key_calls.set(self.key_calls.get() + 1);
+                if self.keyed {
+                    self.ids.get(row_ix).map(|id| SelectionKey::from(*id))
+                } else {
+                    None
+                }
+            }
+            fn render_td(
+                &mut self,
+                _: usize,
+                _: usize,
+                _: &mut Window,
+                _: &mut Context<TableState<Self>>,
+            ) -> impl IntoElement {
+                div()
+            }
+        }
+
+        struct SelectTable {
+            table: Entity<TableState<SelectDelegate>>,
+            events: Rc<Cell<usize>>,
+            _subscription: gpui::Subscription,
+        }
+
+        impl Render for SelectTable {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .w(px(400.))
+                    .h(px(300.))
+                    .child(DataTable::new(&self.table))
+            }
+        }
+
+        /// Opens a painted table and returns it with a count of its
+        /// selection change events.
+        fn open_table(
+            cx: &mut TestAppContext,
+            delegate: SelectDelegate,
+            multiple: bool,
+        ) -> (
+            Entity<TableState<SelectDelegate>>,
+            Rc<Cell<usize>>,
+            &mut VisualTestContext,
+        ) {
+            cx.update(crate::init);
+            let (view, cx) = cx.add_window_view(|window, cx| {
+                let table = cx.new(|cx| TableState::new(delegate, window, cx).multiple(multiple));
+                let events = Rc::new(Cell::new(0));
+                let selection_events = table.read(cx).selection_events().clone();
+                let _subscription = cx.subscribe(&selection_events, {
+                    let events = events.clone();
+                    move |_, _, _: &SelectionChange, _| events.set(events.get() + 1)
+                });
+                SelectTable {
+                    table,
+                    events,
+                    _subscription,
+                }
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let (table, events) =
+                view.read_with(cx, |view, _| (view.table.clone(), view.events.clone()));
+            (table, events, cx)
+        }
+
+        #[cfg(feature = "test-support")]
+        fn click_row(cx: &mut VisualTestContext, row_ix: usize, modifiers: Modifiers) {
+            let center = cx
+                .update(|window, _| {
+                    gpui_base::test_support::find(window, &[], &("row", row_ix).into())
+                })
+                .expect("the row is painted")
+                .bounds()
+                .center();
+            cx.simulate_click(center, modifiers);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        fn act(
+            cx: &mut VisualTestContext,
+            table: &Entity<TableState<SelectDelegate>>,
+            f: impl FnOnce(
+                &mut TableState<SelectDelegate>,
+                &mut Window,
+                &mut Context<TableState<SelectDelegate>>,
+            ),
+        ) -> Vec<usize> {
+            cx.update(|window, cx| table.update(cx, |table, cx| f(table, window, cx)));
+            table.read_with(cx, |table, cx| table.selected_rows(cx))
+        }
+
+        #[cfg(feature = "test-support")]
+        #[gpui::test]
+        fn modifier_clicks_toggle_and_extend_rows(cx: &mut TestAppContext) {
+            let (table, _, cx) = open_table(cx, SelectDelegate::new(8, false), true);
+            let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+            let selected = |cx: &mut VisualTestContext| {
+                table.read_with(cx, |table, cx| table.selected_rows(cx))
+            };
+
+            click_row(cx, 1, Modifiers::default());
+            assert_eq!(selected(cx), vec![1]);
+            click_row(cx, 3, secondary);
+            assert_eq!(selected(cx), vec![1, 3]);
+            click_row(cx, 5, Modifiers::shift());
+            assert_eq!(selected(cx), vec![3, 4, 5], "Shift replaces with the range");
+            let secondary_shift = Modifiers {
+                shift: true,
+                ..secondary
+            };
+            click_row(cx, 0, secondary);
+            click_row(cx, 1, secondary_shift);
+            assert_eq!(selected(cx), vec![0, 1, 3, 4, 5], "secondary+Shift adds");
+            click_row(cx, 0, secondary);
+            assert_eq!(selected(cx), vec![1, 3, 4, 5]);
+            table.read_with(cx, |table, cx| {
+                assert_eq!(table.selected_row(), None, "the lead was removed");
+                assert!(table.is_row_selected(4, cx));
+                assert_eq!(table.selected_row_count(cx), 4);
+            });
+
+            click_row(cx, 6, Modifiers::default());
+            assert_eq!(selected(cx), vec![6]);
+            assert_eq!(
+                table.read_with(cx, |table, _| table.selected_row()),
+                Some(6)
+            );
+        }
+
+        #[gpui::test]
+        fn shift_keys_extend_from_the_anchor_and_escape_clears(cx: &mut TestAppContext) {
+            let (table, _, cx) = open_table(cx, SelectDelegate::new(20, false), true);
+
+            act(cx, &table, |table, _, cx| table.set_selected_row(5, cx));
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_extend_down(&ExtendSelectionDown, window, cx);
+                    table.action_extend_down(&ExtendSelectionDown, window, cx);
+                }),
+                vec![5, 6, 7]
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_extend_up(&ExtendSelectionUp, window, cx);
+                    table.action_extend_up(&ExtendSelectionUp, window, cx);
+                    table.action_extend_up(&ExtendSelectionUp, window, cx);
+                }),
+                vec![4, 5],
+                "the range turns over the anchor"
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_extend_to_first(&ExtendSelectionToFirst, window, cx)
+                }),
+                (0..=5).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_extend_to_last(&ExtendSelectionToLast, window, cx)
+                }),
+                (5..20).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_select_prev(&SelectUp, window, cx)
+                }),
+                vec![18],
+                "a plain arrow selects only the next row"
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_select_all(&SelectAll, window, cx)
+                }),
+                (0..20).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                act(cx, &table, |table, window, cx| table
+                    .action_cancel(&Cancel, window, cx)),
+                Vec::<usize>::new()
+            );
+            assert_eq!(
+                table.read_with(cx, |table, cx| table.selected_row_count(cx)),
+                0
+            );
+        }
+
+        #[gpui::test]
+        fn filtered_rows_keep_their_selection_but_are_not_counted(cx: &mut TestAppContext) {
+            let (table, _, cx) = open_table(cx, SelectDelegate::new(10, true), true);
+            let count = |cx: &mut VisualTestContext| {
+                table.read_with(cx, |table, cx| table.selected_row_count(cx))
+            };
+            act(cx, &table, |table, window, cx| {
+                table.action_select_all(&SelectAll, window, cx);
+                for row_ix in [7, 8, 9] {
+                    table.change_selection(row_ix, false, cx, |selection, rows| {
+                        selection.toggle(row_ix, rows)
+                    });
+                }
+            });
+            assert_eq!(count(cx), 7);
+
+            // A filter leaves four selected rows.
+            let selected = act(cx, &table, |table, _, cx| {
+                table.delegate_mut().ids = vec![0, 2, 4, 6];
+                table.refresh(cx);
+            });
+            assert_eq!(selected, vec![0, 1, 2, 3]);
+            assert_eq!(count(cx), 4);
+
+            // Clearing it shows every earlier selection again.
+            let selected = act(cx, &table, |table, _, cx| {
+                table.delegate_mut().ids = (0..10).collect();
+                table.refresh(cx);
+            });
+            assert_eq!(selected, (0..7).collect::<Vec<_>>());
+            assert_eq!(count(cx), 7);
+
+            // Deleting selected rows takes them out of the count.
+            act(cx, &table, |table, _, cx| {
+                table.delegate_mut().ids = vec![7, 8, 9];
+                table.refresh(cx);
+            });
+            assert_eq!(count(cx), 0);
+        }
+
+        #[gpui::test]
+        fn clearing_the_rows_selects_no_row(cx: &mut TestAppContext) {
+            let (table, events, cx) = open_table(cx, SelectDelegate::new(10, false), true);
+            let select_rows = Rc::new(Cell::new(0));
+            cx.update(|_, cx| {
+                let select_rows = select_rows.clone();
+                cx.subscribe(&table, move |_, event: &TableEvent, _| {
+                    if matches!(event, TableEvent::SelectRow(_)) {
+                        select_rows.set(select_rows.get() + 1);
+                    }
+                })
+                .detach();
+            });
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_rows([2, 4], cx)
+            });
+            assert_eq!(select_rows.get(), 1);
+            let selected = act(cx, &table, |table, _, cx| table.set_selected_rows([], cx));
+            assert!(selected.is_empty());
+            assert_eq!(select_rows.get(), 1, "nothing is selected");
+            assert_eq!(events.get(), 2);
+            assert_eq!(table.read_with(cx, |table, _| table.selected_row()), None);
+        }
+
+        #[gpui::test]
+        fn keyed_rows_keep_their_selection_through_sorting(cx: &mut TestAppContext) {
+            let (table, _, cx) = open_table(cx, SelectDelegate::new(6, true), true);
+
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_rows([1, 2, 4], cx)
+            });
+            // Reverse the rows, as a sort would: ids 1, 2 and 4 move to rows
+            // 4, 3 and 1.
+            let selected = act(cx, &table, |table, _, cx| {
+                table.delegate_mut().ids.reverse();
+                table.refresh(cx);
+            });
+            assert_eq!(selected, vec![1, 3, 4]);
+            table.read_with(cx, |table, cx| {
+                assert_eq!(table.selected_row(), Some(1), "the lead follows id 4");
+                assert!(table.is_row_selected(3, cx));
+                assert!(!table.is_row_selected(2, cx));
+            });
+
+            // Shift extends from the anchor, which followed id 1 to row 4.
+            assert_eq!(
+                act(cx, &table, |table, window, cx| {
+                    table.action_extend_down(&ExtendSelectionDown, window, cx)
+                }),
+                vec![2, 3, 4]
+            );
+
+            // Unkeyed rows keep their positions instead.
+            let (table, _, cx) = open_table(cx, SelectDelegate::new(6, false), true);
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_rows([1, 2], cx)
+            });
+            let selected = act(cx, &table, |table, _, cx| {
+                table.delegate_mut().ids.reverse();
+                table.refresh(cx);
+            });
+            assert_eq!(selected, vec![1, 2]);
+        }
+
+        #[gpui::test]
+        fn selection_events_fire_only_when_the_selection_changes(cx: &mut TestAppContext) {
+            let (table, events, cx) = open_table(cx, SelectDelegate::new(10, false), true);
+
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_row(0, cx);
+                table.set_selected_row(0, cx);
+            });
+            assert_eq!(events.get(), 1, "selecting the selected row again");
+            act(cx, &table, |table, window, cx| {
+                table.action_select_prev(&SelectUp, window, cx);
+            });
+            assert_eq!(events.get(), 2, "Up from the first row loops to the last");
+            act(cx, &table, |table, window, cx| {
+                table.loop_selection = false;
+                table.action_select_next(&SelectDown, window, cx);
+                table.action_select_next(&SelectDown, window, cx);
+            });
+            assert_eq!(events.get(), 2, "Down on the last row without looping");
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_rows([2, 3], cx);
+                table.set_selected_rows([2, 3], cx);
+            });
+            assert_eq!(events.get(), 3);
+            act(cx, &table, |table, window, cx| {
+                table.action_select_all(&SelectAll, window, cx);
+                table.action_select_all(&SelectAll, window, cx);
+            });
+            assert_eq!(events.get(), 4);
+            act(cx, &table, |table, window, cx| {
+                table.action_cancel(&Cancel, window, cx);
+                table.clear_selection(cx);
+            });
+            assert_eq!(events.get(), 5);
+        }
+
+        #[gpui::test]
+        fn select_all_on_a_million_rows_paints_only_visible_keys(cx: &mut TestAppContext) {
+            const ROWS: usize = 1_000_000;
+            let delegate = SelectDelegate::new(ROWS, true);
+            let key_calls = delegate.key_calls.clone();
+            let (table, _, cx) = open_table(cx, delegate, true);
+            let draw = |cx: &mut VisualTestContext| {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            };
+
+            act(cx, &table, |table, window, cx| {
+                table.set_selected_row(0, cx);
+                table.action_select_all(&SelectAll, window, cx);
+            });
+            assert_eq!(
+                table.read_with(cx, |table, cx| table.selected_row_count(cx)),
+                ROWS
+            );
+
+            key_calls.set(0);
+            draw(cx);
+            let visible = table.read_with(cx, |table, _| table.visible_range().rows().len());
+            assert!(visible > 0);
+            // One read per painted row, which includes the few rows painted
+            // past the visible range, never a scan of the million rows.
+            assert!(
+                key_calls.get() <= visible * 2,
+                "a frame read {} keys for {visible} visible rows",
+                key_calls.get()
+            );
+
+            // Each Shift+Down step reads a bounded number of keys, however
+            // long the range grows.
+            cx.update(|window, cx| {
+                table.update(cx, |table, cx| {
+                    table.set_selected_row(0, cx);
+                    key_calls.set(0);
+                    for _ in 0..1000 {
+                        table.action_extend_down(&ExtendSelectionDown, window, cx);
+                    }
+                })
+            });
+            assert!(
+                key_calls.get() <= 1000 * 4,
+                "1000 Shift+Down steps read {} keys",
+                key_calls.get()
+            );
+            assert_eq!(
+                table.read_with(cx, |table, cx| table.selected_row_count(cx)),
+                1001
+            );
+        }
+
+        #[gpui::test]
+        fn single_selection_follows_its_row_by_key_without_events(cx: &mut TestAppContext) {
+            let (table, selection_events, cx) =
+                open_table(cx, SelectDelegate::new(10, true), false);
+            let table_events = Rc::new(Cell::new(0));
+            let _subscription = cx.update(|_, cx| {
+                cx.subscribe(&table, {
+                    let table_events = table_events.clone();
+                    move |_, _: &TableEvent, _| table_events.set(table_events.get() + 1)
+                })
+            });
+            let events = || (table_events.get(), selection_events.get());
+            let reload = |cx: &mut VisualTestContext, ids: Vec<u64>| {
+                act(cx, &table, |table, _, cx| {
+                    table.delegate_mut().ids = ids;
+                    table.refresh(cx);
+                });
+            };
+
+            act(cx, &table, |table, _, cx| table.set_selected_row(3, cx));
+            let emitted = events();
+
+            reload(cx, (0..10).rev().collect());
+            table.read_with(cx, |table, _| assert_eq!(table.selected_row(), Some(6)));
+
+            reload(cx, vec![0, 1, 2, 4]);
+            table.read_with(cx, |table, _| assert_eq!(table.selected_row(), None));
+
+            reload(cx, vec![4, 3, 2]);
+            table.read_with(cx, |table, _| assert_eq!(table.selected_row(), Some(1)));
+            assert_eq!(events(), emitted, "following a row emits no event");
+        }
+
+        #[gpui::test]
+        fn single_selection_reads_a_key_only_when_selecting_and_emits_no_selection_events(
+            cx: &mut TestAppContext,
+        ) {
+            let delegate = SelectDelegate::new(10, true);
+            let key_calls = delegate.key_calls.clone();
+            let (table, events, cx) = open_table(cx, delegate, false);
+
+            act(cx, &table, |table, window, cx| {
+                table.set_selected_row(2, cx);
+                table.action_select_next(&SelectDown, window, cx);
+                table.focus_handle.focus(window, cx);
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let select_all = if cx.update(|_, cx| cx.platform_info().is_mac()) {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            };
+            cx.simulate_keystrokes(&format!("shift-down {select_all}"));
+
+            table.read_with(cx, |table, cx| {
+                assert_eq!(table.selected_rows(cx), vec![3]);
+                assert_eq!(table.selection(), TableSelection::Row(3));
+                assert_eq!(table.selected_row_count(cx), 1);
+            });
+            assert_eq!(
+                key_calls.get(),
+                2,
+                "a single selection reads one key per selection, none while painting"
+            );
+            assert_eq!(events.get(), 0);
+
+            act(cx, &table, |table, _, cx| {
+                table.set_selected_rows([4, 7], cx)
+            });
+            assert_eq!(
+                table.read_with(cx, |table, _| table.selected_row()),
+                Some(7)
+            );
+        }
     }
 }
 

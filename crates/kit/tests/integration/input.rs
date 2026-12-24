@@ -17,13 +17,15 @@ mod hover;
 mod inlay_hints;
 #[path = "input/lifecycle.rs"]
 mod lifecycle;
+#[path = "input/signature_help.rs"]
+mod signature_help;
 #[path = "input/textarea.rs"]
 mod textarea;
+use gpui_component::input::{Input, InputState};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     AppContext, Context, Entity, TestAppContext, Window, WindowHandle, div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputState};
 
 struct Inputs {
     first: Entity<InputState>,
