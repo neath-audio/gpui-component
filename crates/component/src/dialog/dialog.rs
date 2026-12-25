@@ -2643,6 +2643,51 @@ pub(crate) mod tests {
         assert_eq!(confirmed.get(), 1, "a fresh press confirms once");
     }
 
+    /// A dialog whose footer draws its own buttons holds the focus itself, and
+    /// Enter confirms it directly. The repeats of a key held since before it
+    /// opened must not; a fresh press does.
+    #[gpui::test]
+    fn a_held_enter_does_not_confirm_a_dialog_with_its_own_buttons(cx: &mut TestAppContext) {
+        let cx = window(cx, size(px(1000.), px(800.)));
+        let confirmed = Rc::new(Cell::new(0usize));
+        let confirm_cb = confirmed.clone();
+        open(cx, move |dialog, _, _| {
+            let confirm_cb = confirm_cb.clone();
+            dialog
+                .title("Delete?")
+                .on_ok(move |_, _, _| {
+                    confirm_cb.set(confirm_cb.get() + 1);
+                    true
+                })
+                .footer(
+                    div()
+                        .child(Button::new("cancel").label("Cancel"))
+                        .child(Button::new("ok").label("Delete")),
+                )
+        });
+        frame(cx);
+        let keystroke = Keystroke::parse("enter").unwrap();
+        let down = |is_held| KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held,
+            prefer_character_input: false,
+        };
+
+        cx.simulate_event(down(true));
+        cx.simulate_event(down(true));
+        cx.simulate_event(KeyUpEvent {
+            keystroke: keystroke.clone(),
+        });
+        cx.run_until_parked();
+        assert_eq!(confirmed.get(), 0, "the held Enter does not confirm");
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+
+        cx.simulate_event(down(false));
+        cx.run_until_parked();
+        assert_eq!(confirmed.get(), 1, "a fresh press confirms");
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    }
+
     /// An Enter that arrives before the dialog's first frame settles focus must
     /// not confirm a dialog the user has not seen, whatever its OK variant.
     #[gpui::test]

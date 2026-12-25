@@ -93,6 +93,10 @@ fn request_open_change(
 
 /// Confirms on an Enter that reached the host with no binding or control acting on it.
 ///
+/// The host has no Enter binding of its own: a binding also fires on the repeats
+/// of a key held since before the dialog opened, and those must not confirm a
+/// question the user has not read.
+///
 /// A deeper context can unbind Enter so a focused control gets the key; a
 /// focused element that does nothing with it then leaves it to the host. The
 /// action goes to the host itself, so a `Confirm` handler between the focused
@@ -109,18 +113,18 @@ fn confirm_unclaimed_enter(
         {
             return;
         }
-        cx.stop_propagation();
-        let host = host.clone();
-        window.defer(cx, move |window, cx| {
+        if !event.is_held {
             host.dispatch_action(&Confirm { secondary: false }, window, cx);
-        });
+        }
+        cx.stop_propagation();
     }
 }
 
 pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some(CONTEXT)),
-        KeyBinding::new("enter", Confirm { secondary: false }, Some(CONTEXT)),
+        // Keeps an outer binding away from the Enter that the host acts on.
+        KeyBinding::new("enter", gpui::NoAction, Some(CONTEXT)),
     ]);
 }
 
